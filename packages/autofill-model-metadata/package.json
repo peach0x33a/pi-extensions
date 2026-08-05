@@ -2,8 +2,39 @@
   "name": "pi-autofill-model-metadata",
   "version": "0.1.0",
   "description": "Pi extension: auto-fill model metadata from models.dev for custom providers",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "models.dev",
+    "model-metadata"
+  ],
   "license": "MIT",
   "type": "module",
+  "files": [
+    "cache.ts",
+    "config.ts",
+    "debug.ts",
+    "field-mapper.ts",
+    "index.ts",
+    "resolver.ts",
+    "types-ext.ts",
+    "types.ts",
+    "util.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/peach0x33a/pi-extensions.git",
+    "directory": "packages/autofill-model-metadata"
+  },
+  "homepage": "https://github.com/peach0x33a/pi-extensions/tree/main/packages/autofill-model-metadata#readme",
+  "bugs": {
+    "url": "https://github.com/peach0x33a/pi-extensions/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "pi": {
     "extensions": [
       "./index.ts"

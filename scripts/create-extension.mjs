@@ -27,6 +27,16 @@ if (!directoryName || !kebabCase.test(directoryName)) {
       private: true,
       description: `Pi extension: ${directoryName}`,
       type: "module",
+      files: ["src", "README.md"],
+      repository: {
+        type: "git",
+        url: "git+https://github.com/peach0x33a/pi-extensions.git",
+        directory: `packages/${directoryName}`,
+      },
+      homepage: `https://github.com/peach0x33a/pi-extensions/tree/main/packages/${directoryName}#readme`,
+      bugs: {
+        url: "https://github.com/peach0x33a/pi-extensions/issues",
+      },
       keywords: ["pi-package", "pi-extension"],
       pi: {
         extensions: ["./src/index.ts"],
@@ -45,7 +55,11 @@ if (!directoryName || !kebabCase.test(directoryName)) {
       ["package.json", `${JSON.stringify(packageJson, null, 2)}\n`],
       [
         "tsconfig.json",
-        `${JSON.stringify({ extends: "../../tsconfig.base.json", include: ["src/**/*.ts"] }, null, 2)}\n`,
+        `{
+  "extends": "../../tsconfig.base.json",
+  "include": ["src/**/*.ts"]
+}
+`,
       ],
       [
         "src/index.ts",

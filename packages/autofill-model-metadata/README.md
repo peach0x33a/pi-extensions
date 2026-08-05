@@ -60,11 +60,20 @@ pi.registerProvider()（仅当前运行时）
 
 ## 安装
 
-### 从 GitHub 安装
+### 从 npm 安装
 
 ```bash
-pi install https://github.com/peach0x33a/pi-autofill-model-metadata
+pi install npm:pi-autofill-model-metadata
 ```
+
+### 从 GitHub monorepo 安装
+
+```bash
+pi install git:github.com/peach0x33a/pi-extensions
+pi config
+```
+
+Git package 会下载整个 monorepo。运行 `pi config` 后，只启用 `packages/autofill-model-metadata/index.ts` 即可。
 
 安装后可查看 Pi 已登记的包：
 
@@ -75,10 +84,10 @@ pi list
 ### 从本地源码安装
 
 ```bash
-git clone https://github.com/peach0x33a/pi-autofill-model-metadata.git
-cd pi-autofill-model-metadata
-npm install
-pi install "$PWD"
+git clone https://github.com/peach0x33a/pi-extensions.git
+cd pi-extensions
+bun install
+pi install "$PWD/packages/autofill-model-metadata"
 ```
 
 Pi 对本地包只记录路径，不会复制源码。修改本地源码后，重新启动 Pi 或执行 `/reload` 即可加载新版本。
@@ -86,7 +95,7 @@ Pi 对本地包只记录路径，不会复制源码。修改本地源码后，�
 ### 不安装直接试用
 
 ```bash
-pi -e /absolute/path/to/pi-autofill-model-metadata --list-models
+pi -e /absolute/path/to/pi-extensions/packages/autofill-model-metadata --list-models
 ```
 
 ## 配置
@@ -397,16 +406,22 @@ rm ~/.pi/agent/models-dev-cache.json
 pi update --extensions
 ```
 
-如果使用 GitHub URL 安装，可按同一包标识删除：
+如果使用 npm 安装：
 
 ```bash
-pi remove https://github.com/peach0x33a/pi-autofill-model-metadata
+pi remove npm:pi-autofill-model-metadata
+```
+
+如果使用 GitHub monorepo 安装：
+
+```bash
+pi remove git:github.com/peach0x33a/pi-extensions
 ```
 
 如果使用本地路径安装：
 
 ```bash
-pi remove /absolute/path/to/pi-autofill-model-metadata
+pi remove /absolute/path/to/pi-extensions/packages/autofill-model-metadata
 ```
 
 卸载扩展不会删除以下用户文件：
@@ -421,20 +436,20 @@ pi remove /absolute/path/to/pi-autofill-model-metadata
 ## 开发
 
 ```bash
-git clone https://github.com/peach0x33a/pi-autofill-model-metadata.git
-cd pi-autofill-model-metadata
-npm install
-npm run check
+git clone https://github.com/peach0x33a/pi-extensions.git
+cd pi-extensions
+bun install
+bun run check
 ```
 
 可用命令：
 
-| 命令                         | 说明                         |
-| ---------------------------- | ---------------------------- |
-| `npm test`                   | 运行 Vitest 测试             |
-| `npm run typecheck`          | 运行 TypeScript 类型检查     |
-| `npm run check`              | 依次运行类型检查和测试       |
-| `pi -e "$PWD" --list-models` | 使用当前源码进行真实 Pi 验收 |
+| 命令                                                     | 说明                         |
+| -------------------------------------------------------- | ---------------------------- |
+| `bun run --filter pi-autofill-model-metadata test`       | 运行 Vitest 测试             |
+| `bun run --filter pi-autofill-model-metadata typecheck`  | 运行 TypeScript 类型检查     |
+| `bun run --filter pi-autofill-model-metadata check`      | 依次运行类型检查和测试       |
+| `pi -e ./packages/autofill-model-metadata --list-models` | 使用当前源码进行真实 Pi 验收 |
 
 项目模块：
 
