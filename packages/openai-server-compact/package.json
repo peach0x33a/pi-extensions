@@ -1,0 +1,24 @@
+{
+  "name": "pi-openai-server-compact",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pi extension: openai-server-compact",
+  "type": "module",
+  "keywords": [
+    "pi-package",
+    "pi-extension"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "scripts": {
+    "check": "bun run typecheck",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "typebox": "*"
+  }
+}

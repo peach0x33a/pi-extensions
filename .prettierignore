@@ -1,0 +1,6 @@
+node_modules
+dist
+coverage
+bun.lock
+**/.taskman
+**/.brooks-lint-history.json

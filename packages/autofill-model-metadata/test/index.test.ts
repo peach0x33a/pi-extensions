@@ -1,0 +1,158 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ExtensionAPI, ProviderConfig } from "../types-ext";
+import { modelsDev } from "./fixtures";
+
+const mocks = vi.hoisted(() => ({
+  loadConfig: vi.fn(),
+  loadPiModelsConfig: vi.fn(),
+  cacheGet: vi.fn(),
+  cacheAge: vi.fn().mockResolvedValue(0),
+}));
+
+vi.mock("../config", () => ({
+  loadConfig: mocks.loadConfig,
+  loadPiModelsConfig: mocks.loadPiModelsConfig,
+}));
+vi.mock("../cache", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../cache")>();
+  return {
+    ...original,
+    ModelsDevCache: class {
+      get = mocks.cacheGet;
+      getAge = mocks.cacheAge;
+    },
+  };
+});
+
+import autoModelConfig, { validateMappingCoverage } from "../index";
+
+const baseConfig = { mapping: { proxy: { "model-a": "source/source-model" } } };
+const basePiModels = {
+  providers: {
+    proxy: {
+      baseUrl: "https://example.com",
+      apiKey: "$PROXY_KEY",
+      api: "openai-responses",
+      models: [{ id: "model-a", name: "User Name", maxTokens: 4096 }],
+    },
+  },
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.loadConfig.mockResolvedValue(baseConfig);
+  mocks.loadPiModelsConfig.mockResolvedValue(basePiModels);
+  mocks.cacheGet.mockResolvedValue(modelsDev());
+});
+
+describe("validateMappingCoverage", () => {
+  it("requires exact mapping coverage", () => {
+    const piModels = { providers: { proxy: { models: ["a", "b"] } } };
+    expect(validateMappingCoverage({ proxy: { a: "source/a" } }, piModels)).toEqual([
+      "Missing explicit mapping for proxy/b",
+    ]);
+    expect(validateMappingCoverage({ proxy: { a: "source/a", c: "source/c" } }, piModels)).toEqual([
+      "Missing explicit mapping for proxy/b",
+      "proxy/c is mapped but absent from models.json",
+    ]);
+  });
+
+  it("reports mapped providers that failed models.json validation", () => {
+    const piModels = {
+      providers: {},
+      invalidProviders: { proxy: "providers.proxy.models must be an array" },
+    };
+    expect(validateMappingCoverage({ proxy: { a: "source/a" } }, piModels)).toEqual([
+      'Mapped provider "proxy" is invalid in models.json: providers.proxy.models must be an array',
+    ]);
+  });
+});
+
+describe("autoModelConfig", () => {
+  it("registers a complete provider and preserves explicit user overrides", async () => {
+    const registered: Array<{ name: string; config: ProviderConfig }> = [];
+    const pi = fakePi((name, config) => registered.push({ name, config }));
+
+    await autoModelConfig(pi);
+
+    expect(registered).toHaveLength(1);
+    expect(registered[0].name).toBe("proxy");
+    expect(registered[0].config.models[0]).toMatchObject({
+      id: "model-a",
+      name: "User Name",
+      maxTokens: 4096,
+      contextWindow: 128000,
+    });
+  });
+
+  it("does not write routine output when separate runtimes initialize the extension", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    try {
+      await autoModelConfig(fakePi(vi.fn()));
+      await autoModelConfig(fakePi(vi.fn()));
+
+      expect(log).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+      warn.mockRestore();
+      error.mockRestore();
+    }
+  });
+
+  it("aborts before downloading when mappings are incomplete", async () => {
+    mocks.loadPiModelsConfig.mockResolvedValue({
+      providers: { proxy: { models: ["model-a", "model-b"] } },
+    });
+    const registerProvider = vi.fn();
+    await autoModelConfig(fakePi(registerProvider));
+    expect(mocks.cacheGet).not.toHaveBeenCalled();
+    expect(registerProvider).not.toHaveBeenCalled();
+  });
+
+  it("logs an error when mappings exist but models.json cannot be loaded", async () => {
+    mocks.loadPiModelsConfig.mockResolvedValue(null);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const registerProvider = vi.fn();
+      await autoModelConfig(fakePi(registerProvider));
+      expect(registerProvider).not.toHaveBeenCalled();
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining("models.json could not be loaded"),
+      );
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it("aborts when a mapped provider is invalid in models.json", async () => {
+    mocks.loadPiModelsConfig.mockResolvedValue({
+      providers: {},
+      invalidProviders: { proxy: "providers.proxy.models must be an array" },
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const registerProvider = vi.fn();
+      await autoModelConfig(fakePi(registerProvider));
+      expect(mocks.cacheGet).not.toHaveBeenCalled();
+      expect(registerProvider).not.toHaveBeenCalled();
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it("registers no providers when any explicit source is unresolved", async () => {
+    mocks.cacheGet.mockResolvedValue({ source: { id: "source", name: "Source", models: {} } });
+    const registerProvider = vi.fn();
+    await autoModelConfig(fakePi(registerProvider));
+    expect(registerProvider).not.toHaveBeenCalled();
+  });
+});
+
+function fakePi(registerProvider: ExtensionAPI["registerProvider"]): ExtensionAPI {
+  return { registerProvider, unregisterProvider: vi.fn() };
+}

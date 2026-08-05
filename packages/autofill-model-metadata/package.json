@@ -1,0 +1,25 @@
+{
+  "name": "pi-autofill-model-metadata",
+  "version": "0.1.0",
+  "description": "Pi extension: auto-fill model metadata from models.dev for custom providers",
+  "license": "MIT",
+  "type": "module",
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "check": "bun run typecheck && bun run test"
+  },
+  "dependencies": {
+    "comment-json": "^4.2.5"
+  },
+  "devDependencies": {
+    "@types/node": "^25.6.0",
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.5"
+  }
+}

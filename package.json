@@ -1,0 +1,41 @@
+{
+  "name": "pi-extensions",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Personal monorepo for Pi extensions",
+  "type": "module",
+  "packageManager": "bun@1.3.8",
+  "engines": {
+    "node": ">=22.19.0",
+    "bun": ">=1.3.8"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "keywords": [
+    "pi-package",
+    "pi-extension"
+  ],
+  "pi": {
+    "extensions": [
+      "./packages/*/index.ts",
+      "./packages/*/src/index.ts"
+    ]
+  },
+  "scripts": {
+    "check": "bun run format:check && bun run typecheck && bun run test",
+    "clean": "bun run --workspaces --if-present clean",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "new": "bun ./scripts/create-extension.mjs",
+    "test": "bun run --workspaces --if-present test",
+    "typecheck": "bun run --workspaces --if-present typecheck"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "0.83.0",
+    "@types/node": "24.12.4",
+    "prettier": "3.9.6",
+    "typebox": "1.3.10",
+    "typescript": "5.9.3"
+  }
+}
