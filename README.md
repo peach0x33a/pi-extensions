@@ -2,6 +2,13 @@
 
 个人 Pi 扩展合集，使用 Bun workspace 管理。每个扩展都是一个独立的 Pi package，仓库根目录同时聚合所有扩展，便于整仓加载。
 
+## 扩展导航
+
+| 扩展                                                            | 状态   | 说明                                                                       |
+| --------------------------------------------------------------- | ------ | -------------------------------------------------------------------------- |
+| [`autofill-model-metadata`](./packages/autofill-model-metadata) | 可用   | 从 [models.dev](https://models.dev) 为 Pi 自定义 Provider 补全模型元数据。 |
+| [`openai-server-compact`](./packages/openai-server-compact)     | 开发中 | OpenAI 服务端压缩扩展，目前仅包含基础包骨架。                              |
+
 ## 目录结构
 
 ```text
@@ -76,4 +83,57 @@ bun run test           # 测试所有含 test 脚本的 workspace
 pi install /absolute/path/to/pi-extensions
 ```
 
-仓库发布到 Git 后，也可以使用 Pi 支持的 Git package 地址安装。
+从 GitHub 全局安装仓库内的全部扩展：
+
+```bash
+pi install git:github.com/peach0x33a/pi-extensions
+```
+
+只写入当前项目的 `.pi/settings.json`：
+
+```bash
+pi install -l git:github.com/peach0x33a/pi-extensions
+```
+
+不写入配置、仅临时试用：
+
+```bash
+pi -e git:github.com/peach0x33a/pi-extensions
+```
+
+安装后可更新到仓库的最新版本：
+
+```bash
+pi update --extensions
+```
+
+需要固定版本时，在地址后添加 tag 或 commit，例如 `git:github.com/peach0x33a/pi-extensions@v0.1.0`。
+
+### 只启用一个扩展
+
+Pi 的 Git package 以整个仓库为安装单位，因此仍会下载完整仓库，但可以只加载指定扩展。安装后运行 `pi config`，在资源列表中禁用不需要的扩展即可。
+
+也可以把以下 package filter 合并到全局 `~/.pi/agent/settings.json`，只启用 `autofill-model-metadata`：
+
+```json
+{
+  "packages": [
+    {
+      "source": "git:github.com/peach0x33a/pi-extensions",
+      "extensions": ["packages/autofill-model-metadata/index.ts"]
+    }
+  ]
+}
+```
+
+如果只想在当前项目启用，将相同配置写入项目的 `.pi/settings.json`。其他扩展的入口路径可以从上面的[扩展导航](#扩展导航)进入对应目录，并查看其 `package.json` 中的 `pi.extensions` 字段。
+
+## 致谢与来源
+
+`autofill-model-metadata` 的设计和实现参考了 [opencode-auto-model-config](https://github.com/chisaato/opencode-auto-model-config)，这是一个为 OpenCode 提供类似模型元数据自动填充功能的插件。感谢原作者 chisaato 的工作与启发。
+
+模型元数据来自 [models.dev](https://models.dev)。数据准确性和更新频率由 models.dev 提供；代理服务的实际限制可能不同，应以服务商文档为准，并在 `models.json` 中使用用户覆盖字段进行修正。
+
+## 许可证
+
+各扩展独立声明许可证。`autofill-model-metadata` 基于其目录内的 [MIT 许可证](./packages/autofill-model-metadata/LICENSE) 发布；未声明许可证的扩展默认不授予再分发许可。
