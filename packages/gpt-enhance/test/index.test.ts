@@ -951,6 +951,111 @@ describe("Responses enhancement", () => {
     expect(compressionCapability(model)).toBe("supported");
   });
 
+  it("caches an explicitly unsupported previous_response_id for normal streams", async () => {
+    const probeFetch = vi.fn(
+      async () => new Response("{}", { status: 200 }),
+    ) as typeof globalThis.fetch;
+    streamGptEnhancedResponses(model, context, { apiKey: "test", fetch: probeFetch });
+    const probeOptions = mocks.stream.mock.calls.at(-1)?.[2];
+    const probePayload = await probeOptions.onPayload(
+      { model: model.id, input: [{ role: "user", content: "hello" }], store: false },
+      model,
+    );
+    await probeOptions.fetch("https://example.com/v1/responses", {
+      method: "POST",
+      body: JSON.stringify(probePayload),
+    });
+    recordAssistantResponse(
+      {
+        role: "assistant",
+        provider: model.provider,
+        api: model.api,
+        model: model.id,
+        responseId: "resp_before_unsupported",
+        stopReason: "stop",
+      },
+      model,
+    );
+
+    const bodies: Array<Record<string, unknown>> = [];
+    const fetch = vi.fn(async (_input: unknown, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return bodies.length === 1
+        ? new Response(
+            JSON.stringify({
+              error: {
+                message: "previous_response_id is only supported on Responses WebSocket v2",
+              },
+            }),
+            { status: 400 },
+          )
+        : new Response("{}", { status: 200 });
+    }) as typeof globalThis.fetch;
+    streamGptEnhancedResponses(model, context, { apiKey: "test", fetch });
+    const options = mocks.stream.mock.calls.at(-1)?.[2];
+    const fullInput = [
+      { role: "developer", content: "system" },
+      { role: "user", content: "hello" },
+      { type: "message", role: "assistant", content: "answer" },
+      { role: "user", content: "next" },
+    ];
+    const payload = await options.onPayload(
+      { model: model.id, input: fullInput, store: false },
+      model,
+    );
+    await options.fetch("https://example.com/v1/responses", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+
+    expect(bodies[0]).toMatchObject({
+      previous_response_id: "resp_before_unsupported",
+      input: [{ role: "user", content: "next" }],
+    });
+    expect(bodies[1]).toMatchObject({ input: fullInput, store: true });
+    expect(bodies[1]).not.toHaveProperty("previous_response_id");
+    await expect(cachedPreviousResponseIdCapability(model)).resolves.toBe("unsupported");
+
+    resetRuntimeState();
+    const restartFetch = vi.fn(
+      async () => new Response("{}", { status: 200 }),
+    ) as typeof globalThis.fetch;
+    streamGptEnhancedResponses(model, context, { apiKey: "test", fetch: restartFetch });
+    const restartOptions = mocks.stream.mock.calls.at(-1)?.[2];
+    const restartPayload = await restartOptions.onPayload(
+      { model: model.id, input: fullInput, store: false },
+      model,
+    );
+    await restartOptions.fetch("https://example.com/v1/responses", {
+      method: "POST",
+      body: JSON.stringify(restartPayload),
+    });
+    recordAssistantResponse(
+      {
+        role: "assistant",
+        provider: model.provider,
+        api: model.api,
+        model: model.id,
+        responseId: "resp_after_restart",
+        stopReason: "stop",
+      },
+      model,
+    );
+    const cachedContinuationPayload = await restartOptions.onPayload(
+      {
+        model: model.id,
+        input: [
+          ...fullInput,
+          { type: "message", role: "assistant", content: "answer" },
+          { role: "user", content: "next" },
+        ],
+        store: false,
+      },
+      model,
+    );
+    expect(cachedContinuationPayload).not.toHaveProperty("previous_response_id");
+  });
+
   it("keeps response IDs isolated by base URL", async () => {
     const fetch = vi.fn(async () => new Response("{}", { status: 200 })) as typeof globalThis.fetch;
     const otherModel = { ...model, baseUrl: "https://other.example.com/v1" };

@@ -10,8 +10,10 @@ import {
   streamSimpleOpenAIResponses,
 } from "@earendil-works/pi-ai/compat";
 import { loadConfig } from "./config.js";
+import type { PreviousResponseIdCapability } from "./capabilities.js";
 import {
   cachedPreviousResponseIdCapability,
+  cachedPreviousResponseIdCapabilitySync,
   cachedResponsesCapabilitySync,
   clearCachedCapabilities,
   recordPreviousResponseIdCapability,
@@ -24,6 +26,7 @@ export type CompressionCapability = "unknown" | "supported" | "unsupported";
 type RuntimeState = {
   capability: CompressionCapability;
   responseId?: string;
+  previousResponseIdCapability?: PreviousResponseIdCapability;
   serverCompactionPending?: boolean;
   serverCompactionNotificationPending?: boolean;
   serverCompactionSignature?: string;
@@ -254,6 +257,7 @@ export async function compactResponseChain(
     typeof options === "function" ? { fetch: options } : options;
   const previousResponseId = state.responseId;
   const cachedCapability = await cachedPreviousResponseIdCapability(model);
+  state.previousResponseIdCapability = cachedCapability;
   const usePreviousResponseId = Boolean(previousResponseId) && cachedCapability !== "unsupported";
   if (!usePreviousResponseId && compactOptions.input === undefined) {
     throw new Error("No server response chain or conversation input is available yet.");
@@ -289,6 +293,7 @@ export async function compactResponseChain(
     compactOptions.input !== undefined &&
     isPreviousResponseIdUnsupported(result.response, result.body)
   ) {
+    state.previousResponseIdCapability = "unsupported";
     await recordPreviousResponseIdCapability(model, "unsupported");
     usedPreviousResponseId = false;
     result = await request({ model: model.id, input: compactOptions.input });
@@ -302,6 +307,7 @@ export async function compactResponseChain(
   }
 
   if (usedPreviousResponseId) {
+    state.previousResponseIdCapability = "supported";
     await recordPreviousResponseIdCapability(model, "supported");
   }
   await recordResponsesCapability(model, "supported");
@@ -316,12 +322,28 @@ export async function compactResponseChain(
 export async function refreshCachedCapabilities(model: unknown): Promise<boolean> {
   if (!isEnhanceableModel(model)) return false;
   await clearCachedCapabilities(model);
-  runtimeState(model).capability = "unknown";
+  const state = runtimeState(model);
+  state.capability = "unknown";
+  delete state.responseId;
+  delete state.previousResponseIdCapability;
+  delete state.serverCompactionPending;
+  delete state.serverCompactionNotificationPending;
+  delete state.serverCompactionSignature;
+  delete state.compactionInspection;
   return true;
 }
 
 export function resetRuntimeState(): void {
   runtimeByModel.clear();
+}
+
+function setPreviousResponseIdCapability(
+  model: Model<any>,
+  state: RuntimeState,
+  capability: Exclude<PreviousResponseIdCapability, "unknown">,
+): void {
+  state.previousResponseIdCapability = capability;
+  void recordPreviousResponseIdCapability(model, capability);
 }
 
 function isAssistantResponseItem(value: unknown): boolean {
@@ -371,6 +393,7 @@ function compressionPayload(
   if (
     state.capability === "supported" &&
     state.responseId &&
+    state.previousResponseIdCapability !== "unsupported" &&
     next.previous_response_id === undefined
   ) {
     const incrementalInput = incrementalResponseInput(next.input);
@@ -425,10 +448,26 @@ function createFallbackFetch(params: {
     if (first.ok) {
       params.state.capability = "supported";
       void recordResponsesCapability(params.model, "supported");
+      if (enhancedBody.previous_response_id !== undefined) {
+        setPreviousResponseIdCapability(params.model, params.state, "supported");
+      }
       params.state.compactionInspection = inspectServerCompaction(first, params.state);
       return first;
     }
     if (!original) return first;
+
+    const previousResponseIdUnsupported =
+      enhancedBody.previous_response_id !== undefined &&
+      isPreviousResponseIdUnsupported(
+        first,
+        await first
+          .clone()
+          .json()
+          .catch(() => undefined),
+      );
+    if (previousResponseIdUnsupported) {
+      setPreviousResponseIdCapability(params.model, params.state, "unsupported");
+    }
 
     if (
       enhancedBody.previous_response_id !== undefined &&
@@ -436,6 +475,7 @@ function createFallbackFetch(params: {
     ) {
       const withoutContinuation = compressionPayload(original, params.model, {
         capability: "unknown",
+        previousResponseIdCapability: previousResponseIdUnsupported ? "unsupported" : "unknown",
       });
       const continued = await fetchImpl(input, {
         ...init,
@@ -470,6 +510,9 @@ export const streamGptEnhancedResponses: StreamFunction = (model, context, optio
   }
 
   const state = runtimeState(typedModel);
+  if (state.previousResponseIdCapability === undefined) {
+    state.previousResponseIdCapability = cachedPreviousResponseIdCapabilitySync(typedModel);
+  }
   if (
     state.capability === "unknown" &&
     cachedResponsesCapabilitySync(typedModel) === "unsupported"

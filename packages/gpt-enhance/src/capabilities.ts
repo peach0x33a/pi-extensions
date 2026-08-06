@@ -64,10 +64,16 @@ export function cachedResponsesCapabilitySync(
   return readCache().entries[modelKey(model)]?.responses ?? "unknown";
 }
 
+export function cachedPreviousResponseIdCapabilitySync(
+  model: Pick<Model<any>, "provider" | "api" | "id" | "baseUrl">,
+): PreviousResponseIdCapability {
+  return readCache().entries[modelKey(model)]?.previousResponseId ?? "unknown";
+}
+
 export async function cachedPreviousResponseIdCapability(
   model: Pick<Model<any>, "provider" | "api" | "id" | "baseUrl">,
 ): Promise<PreviousResponseIdCapability> {
-  return readCache().entries[modelKey(model)]?.previousResponseId ?? "unknown";
+  return cachedPreviousResponseIdCapabilitySync(model);
 }
 
 export async function recordResponsesCapability(

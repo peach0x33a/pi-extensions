@@ -26,7 +26,7 @@ pi -e ./packages/gpt-enhance
 正常请求仍使用 Pi 内置的 OpenAI Responses 实现。服务端压缩参数遵循 [OpenAI Compaction 指南](https://developers.openai.com/api/docs/guides/compaction)，扩展只在请求边界增加以下行为：
 
 1. 首次符合条件的请求加入 `store: true` 和 `context_management`，压缩阈值默认为上下文窗口的 90%。
-2. 后端接受请求后，将该 Provider/模型标记为支持服务端压缩，并使用 `previous_response_id` 发送后续增量上下文。
+2. 后端接受请求后，将该 Provider/模型标记为支持服务端压缩；若此前未确认 `previous_response_id` 能力，后续先使用增量上下文，代理明确拒绝后缓存不支持并改用完整 `input`，避免每轮重复失败请求。
 3. 只有能力探测成功后，扩展才会取消 Pi 的本地对话压缩。
 4. 当服务端实际返回 `compaction`/`compaction_summary` 时，扩展会针对该 compaction item 只显示一次 TUI warning，并在下一次 Pi 压缩生命周期写入一个服务端压缩标记，避免 Pi 反复以旧 token 计数触发压缩。
 5. 若后端拒绝增强请求或发生可恢复的网络失败，扩展会在同一次调用中使用原始无压缩 payload 重试；重试成功后恢复 Pi 本地压缩。
