@@ -25,6 +25,8 @@ type RuntimeState = {
   capability: CompressionCapability;
   responseId?: string;
   serverCompactionPending?: boolean;
+  serverCompactionNotificationPending?: boolean;
+  serverCompactionSignature?: string;
   compactionInspection?: Promise<void>;
 };
 
@@ -79,11 +81,14 @@ export function isCompressionActive(model: unknown): boolean {
 
 export function recordAssistantResponse(message: unknown, model: unknown): void {
   if (!isEnhanceableModel(model) || !isRecord(message) || message.role !== "assistant") return;
-  if (message.stopReason === "error" || message.stopReason === "aborted") {
+  if (message.stopReason === "aborted") return;
+  if (message.stopReason === "error") {
     const state = runtimeState(model);
     state.capability = "unknown";
     delete state.responseId;
     delete state.serverCompactionPending;
+    delete state.serverCompactionNotificationPending;
+    // Keep the identity so a retried response cannot re-notify the same item.
     delete state.compactionInspection;
     return;
   }
@@ -106,6 +111,9 @@ export function restoreAssistantResponse(model: unknown, messages: readonly unkn
     if (
       isRecord(message) &&
       message.role === "assistant" &&
+      message.stopReason !== "error" &&
+      message.stopReason !== "aborted" &&
+      message.api === model.api &&
       message.provider === model.provider &&
       message.model === model.id &&
       typeof message.responseId === "string" &&
@@ -121,19 +129,43 @@ export function clearContinuationState(): void {
   for (const state of runtimeByModel.values()) {
     delete state.responseId;
     delete state.serverCompactionPending;
+    delete state.serverCompactionNotificationPending;
+    delete state.serverCompactionSignature;
     delete state.compactionInspection;
   }
 }
 
-function hasServerCompactionItem(value: unknown): boolean {
-  if (Array.isArray(value)) return value.some(hasServerCompactionItem);
-  if (!isRecord(value)) return false;
-  if (value.type === "compaction" || value.type === "compaction_summary") return true;
+function findServerCompactionItem(value: unknown): Record<string, unknown> | undefined {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findServerCompactionItem(item);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (!isRecord(value)) return undefined;
+  if (value.type === "compaction" || value.type === "compaction_summary") return value;
   return (
-    hasServerCompactionItem(value.item) ||
-    hasServerCompactionItem(value.output) ||
-    hasServerCompactionItem(value.response)
+    findServerCompactionItem(value.item) ??
+    findServerCompactionItem(value.output) ??
+    findServerCompactionItem(value.response)
   );
+}
+
+function serverCompactionSignature(value: unknown): string | undefined {
+  const item = findServerCompactionItem(value);
+  if (!item) return undefined;
+  if (typeof item.id === "string" && item.id) return `${item.type}:${item.id}`;
+  return `${item.type}:${JSON.stringify(item)}`;
+}
+
+function markServerCompaction(state: RuntimeState, value: unknown): boolean {
+  const signature = serverCompactionSignature(value);
+  if (!signature || state.serverCompactionSignature === signature) return false;
+  state.serverCompactionSignature = signature;
+  state.serverCompactionPending = true;
+  state.serverCompactionNotificationPending = true;
+  return true;
 }
 
 function inspectServerCompaction(response: Response, state: RuntimeState): Promise<void> {
@@ -143,10 +175,7 @@ function inspectServerCompaction(response: Response, state: RuntimeState): Promi
     .then((text) => {
       if (!text) return;
       try {
-        if (hasServerCompactionItem(JSON.parse(text) as unknown)) {
-          state.serverCompactionPending = true;
-          return;
-        }
+        if (markServerCompaction(state, JSON.parse(text) as unknown)) return;
       } catch {
         // Streaming Responses bodies contain one JSON object per SSE data line.
       }
@@ -155,10 +184,7 @@ function inspectServerCompaction(response: Response, state: RuntimeState): Promi
         const data = line.slice(5).trim();
         if (!data || data === "[DONE]") continue;
         try {
-          if (hasServerCompactionItem(JSON.parse(data) as unknown)) {
-            state.serverCompactionPending = true;
-            return;
-          }
+          if (markServerCompaction(state, JSON.parse(data) as unknown)) return;
         } catch {
           // Ignore non-JSON SSE data; Pi's parser will report protocol errors.
         }
@@ -171,7 +197,9 @@ export async function waitForServerCompaction(model: unknown): Promise<boolean> 
   if (!isEnhanceableModel(model)) return false;
   const state = runtimeState(model);
   await state.compactionInspection;
-  return state.serverCompactionPending === true;
+  const shouldNotify = state.serverCompactionNotificationPending === true;
+  delete state.serverCompactionNotificationPending;
+  return shouldNotify;
 }
 
 export function consumeServerCompaction(model: unknown): boolean {
@@ -179,6 +207,7 @@ export function consumeServerCompaction(model: unknown): boolean {
   const state = runtimeState(model);
   const pending = state.serverCompactionPending === true;
   delete state.serverCompactionPending;
+  delete state.serverCompactionNotificationPending;
   return pending;
 }
 

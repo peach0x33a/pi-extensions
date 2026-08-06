@@ -28,9 +28,9 @@ pi -e ./packages/gpt-enhance
 1. 首次符合条件的请求加入 `store: true` 和 `context_management`，压缩阈值默认为上下文窗口的 90%。
 2. 后端接受请求后，将该 Provider/模型标记为支持服务端压缩，并使用 `previous_response_id` 发送后续增量上下文。
 3. 只有能力探测成功后，扩展才会取消 Pi 的本地对话压缩。
-4. 当服务端实际返回 `compaction`/`compaction_summary` 时，扩展会在 TUI 显示 warning，并在下一次 Pi 压缩生命周期写入一个服务端压缩标记，避免 Pi 反复以旧 token 计数触发压缩。
+4. 当服务端实际返回 `compaction`/`compaction_summary` 时，扩展会针对该 compaction item 只显示一次 TUI warning，并在下一次 Pi 压缩生命周期写入一个服务端压缩标记，避免 Pi 反复以旧 token 计数触发压缩。
 5. 若后端拒绝增强请求或发生可恢复的网络失败，扩展会在同一次调用中使用原始无压缩 payload 重试；重试成功后恢复 Pi 本地压缩。
-6. 切换模型、会话、分支或退出时清理响应链状态，避免跨 Provider 污染。
+6. 切换模型、会话、分支或退出时清理响应链状态，避免跨 Provider 污染；用户中断响应时保留最近一个已完成的 Responses 链，恢复会话时跳过 `error`/`aborted` 响应，避免恢复后把旧会话全文重复发送。
 
 ## 命令
 

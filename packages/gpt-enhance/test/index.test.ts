@@ -28,6 +28,7 @@ import {
   isEnhanceableModel,
   recordAssistantResponse,
   resetRuntimeState,
+  restoreAssistantResponse,
   streamGptEnhancedResponses,
   waitForServerCompaction,
 } from "../src/stream";
@@ -613,6 +614,101 @@ describe("Responses enhancement", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the last completed response chain after an aborted turn", async () => {
+    const fetch = vi.fn(async () => new Response("{}", { status: 200 })) as typeof globalThis.fetch;
+    streamGptEnhancedResponses(model, context, { apiKey: "test", fetch });
+    const options = mocks.stream.mock.calls[0]?.[2];
+    const initialPayload = await options.onPayload(
+      {
+        model: model.id,
+        input: [
+          { role: "user", content: "first" },
+          { type: "message", role: "assistant", content: "answer" },
+          { role: "user", content: "next" },
+        ],
+      },
+      model,
+    );
+    await options.fetch("https://example.com/v1/responses", {
+      method: "POST",
+      body: JSON.stringify(initialPayload),
+    });
+    recordAssistantResponse(
+      {
+        role: "assistant",
+        provider: model.provider,
+        api: model.api,
+        model: model.id,
+        responseId: "resp_completed",
+        stopReason: "stop",
+      },
+      model,
+    );
+    recordAssistantResponse(
+      {
+        role: "assistant",
+        provider: model.provider,
+        api: model.api,
+        model: model.id,
+        responseId: "resp_aborted",
+        stopReason: "aborted",
+      },
+      model,
+    );
+
+    const resumedPayload = await options.onPayload(
+      {
+        model: model.id,
+        input: [
+          { role: "user", content: "first" },
+          { type: "message", role: "assistant", content: "partial" },
+          { role: "user", content: "." },
+        ],
+      },
+      model,
+    );
+    expect(resumedPayload).toMatchObject({
+      previous_response_id: "resp_completed",
+      input: [{ role: "user", content: "." }],
+    });
+  });
+
+  it("restores the last completed response instead of an aborted history entry", async () => {
+    restoreAssistantResponse(model, [
+      {
+        role: "assistant",
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        responseId: "resp_completed",
+        stopReason: "stop",
+      },
+      {
+        role: "assistant",
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        responseId: "resp_aborted",
+        stopReason: "aborted",
+      },
+    ]);
+    const fetch = vi.fn(
+      async () => new Response(JSON.stringify({ id: "resp_next" }), { status: 200 }),
+    ) as typeof globalThis.fetch;
+    await compactResponseChain(
+      model,
+      { apiKey: "test" },
+      {
+        input: [{ role: "user", content: "." }],
+        fetch,
+      },
+    );
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
+      model: model.id,
+      previous_response_id: "resp_completed",
+    });
+  });
+
   it("detects server compaction and consumes its local reset marker", async () => {
     const sse = [
       'data: {"type":"response.created","response":{"id":"resp_compact"}}',
@@ -641,7 +737,15 @@ describe("Responses enhancement", () => {
     });
 
     await expect(waitForServerCompaction(model)).resolves.toBe(true);
+    await expect(waitForServerCompaction(model)).resolves.toBe(false);
     expect(consumeServerCompaction(model)).toBe(true);
+    expect(consumeServerCompaction(model)).toBe(false);
+
+    await options.fetch("https://example.com/v1/responses", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    await expect(waitForServerCompaction(model)).resolves.toBe(false);
     expect(consumeServerCompaction(model)).toBe(false);
   });
 
@@ -693,6 +797,22 @@ describe("Responses enhancement", () => {
       `OpenAI server compaction completed for ${model.provider}/${model.id}.`,
       "warning",
     );
+    expect(notify).toHaveBeenCalledTimes(1);
+
+    await handlers.get("message_end")?.(
+      {
+        message: {
+          role: "assistant",
+          provider: model.provider,
+          api: model.api,
+          model: model.id,
+          responseId: "resp_after_compacted",
+          stopReason: "stop",
+        },
+      },
+      extensionContext,
+    );
+    expect(notify).toHaveBeenCalledTimes(1);
 
     expect(
       handlers.get("session_before_compact")?.(
