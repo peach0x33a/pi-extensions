@@ -14,7 +14,7 @@ const DEFAULT_CONFIG: GptEnhanceConfig = {
   enabled: true,
   compression: true,
   thresholdRatio: 0.9,
-  notify: false,
+  notify: true,
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {

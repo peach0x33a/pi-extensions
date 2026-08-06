@@ -28,12 +28,28 @@ pi -e ./packages/gpt-enhance
 1. 首次符合条件的请求加入 `store: true` 和 `context_management`，压缩阈值默认为上下文窗口的 90%。
 2. 后端接受请求后，将该 Provider/模型标记为支持服务端压缩，并使用 `previous_response_id` 发送后续增量上下文。
 3. 只有能力探测成功后，扩展才会取消 Pi 的本地对话压缩。
-4. 若后端以 `400`、`404`、`409` 或 `422` 拒绝增强请求，扩展会在同一次调用中使用原始无压缩 payload 重试；重试成功后恢复 Pi 本地压缩。
-5. 切换模型、会话、分支或退出时清理响应链状态，避免跨 Provider 污染。
+4. 当服务端实际返回 `compaction`/`compaction_summary` 时，扩展会在 TUI 显示 warning，并在下一次 Pi 压缩生命周期写入一个服务端压缩标记，避免 Pi 反复以旧 token 计数触发压缩。
+5. 若后端拒绝增强请求或发生可恢复的网络失败，扩展会在同一次调用中使用原始无压缩 payload 重试；重试成功后恢复 Pi 本地压缩。
+6. 切换模型、会话、分支或退出时清理响应链状态，避免跨 Provider 污染。
 
-运行 `/gpt-enhance` 可以查看当前模型的服务端压缩状态。
+## 命令
 
-> 启用后会设置 `store: true`，请求内容会按 OpenAI Responses 的存储策略保留在服务端。代理 Provider 是否遵循相同策略取决于该 Provider。
+```text
+/gpt-enhance status
+/gpt-enhance compact
+```
+
+`/gpt-enhance` 等同于 `/gpt-enhance status`，显示当前模型的服务端压缩能力状态：
+
+- `unknown`：尚未成功探测；Pi 本地压缩仍会运行。
+- `supported`：服务端增强请求成功；Pi 本地压缩会被取消。
+- `unsupported`：Provider 拒绝增强能力；Pi 本地压缩会运行。
+
+`/gpt-enhance compact` 仅在会话空闲且当前模型合格时，直接向该 Provider 发送 `POST /responses/compact`：已有 Responses `responseId` 时使用 `previous_response_id`，没有时使用当前分支构造完整 `input`。成功后将返回的 compaction response ID 用作后续请求的 `previous_response_id`，不会生成 Pi 的本地 `[compaction]` 会话条目。
+
+手动服务端压缩失败时，命令只显示错误，**不会**调用 Pi 本地压缩，也不会修改当前服务端响应链。Provider 未实现 `/responses/compact` 时可安全使用该命令验证支持情况。
+
+> 启用后会设置 `store: true`，请求内容会按 OpenAI Responses 的存储策略保留在服务端。代理 Provider 是否遵循相同策略取决于该 Provider.
 
 ## Codex 元数据
 
@@ -71,7 +87,7 @@ pi -e ./packages/gpt-enhance
   "enabled": true,
   "compression": true,
   "thresholdRatio": 0.9,
-  "notify": false
+  "notify": true
 }
 ```
 

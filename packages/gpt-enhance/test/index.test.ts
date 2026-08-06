@@ -21,11 +21,14 @@ vi.mock("@earendil-works/pi-ai/compat", () => ({
 }));
 
 import {
+  compactResponseChain,
   compressionCapability,
+  consumeServerCompaction,
   isEnhanceableModel,
   recordAssistantResponse,
   resetRuntimeState,
   streamGptEnhancedResponses,
+  waitForServerCompaction,
 } from "../src/stream";
 import { codexSourceModel, isEligibleGptModelId } from "../src/metadata";
 import { loadConfig } from "../src/config";
@@ -60,6 +63,7 @@ afterEach(() => {
   mocks.modelsConfig = undefined;
   delete (globalThis as Record<symbol, unknown>)[AUTOFILL_REGISTERED_PROVIDERS];
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 describe("Configuration", () => {
@@ -181,6 +185,78 @@ describe("Provider composition", () => {
   });
 });
 
+describe("Commands", () => {
+  it("does not invoke Pi local compaction when manual server compaction fails", async () => {
+    const commands = new Map<string, { handler: (args: string, ctx: any) => Promise<void> }>();
+    await gptEnhance({
+      registerProvider: vi.fn(),
+      registerCommand: vi.fn(
+        (name: string, options: { handler: (args: string, ctx: any) => Promise<void> }) => {
+          commands.set(name, options);
+        },
+      ),
+      on: vi.fn(),
+    } as never);
+    recordAssistantResponse(
+      {
+        role: "assistant",
+        provider: model.provider,
+        api: model.api,
+        model: model.id,
+        responseId: "resp_before_compaction",
+        stopReason: "stop",
+      },
+      model,
+    );
+    const fetch = vi.fn(
+      async () => new Response("unsupported", { status: 501 }),
+    ) as typeof globalThis.fetch;
+    vi.stubGlobal("fetch", fetch);
+    const notify = vi.fn();
+    const compact = vi.fn();
+
+    await commands.get("gpt-enhance")?.handler("compact", {
+      model,
+      isIdle: () => true,
+      compact,
+      modelRegistry: { getApiKeyAndHeaders: vi.fn(async () => ({ ok: true, apiKey: "test-key" })) },
+      ui: { notify },
+    });
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(compact).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledWith(
+      expect.stringContaining("Pi local compaction was not run."),
+      "error",
+    );
+  });
+
+  it("reports status by default and when explicitly requested", async () => {
+    const commands = new Map<string, { handler: (args: string, ctx: any) => Promise<void> }>();
+    await gptEnhance({
+      registerProvider: vi.fn(),
+      registerCommand: vi.fn(
+        (name: string, options: { handler: (args: string, ctx: any) => Promise<void> }) => {
+          commands.set(name, options);
+        },
+      ),
+      on: vi.fn(),
+    } as never);
+    const notify = vi.fn();
+    const ctx = { model, ui: { notify } };
+
+    await commands.get("gpt-enhance")?.handler("", ctx);
+    await commands.get("gpt-enhance")?.handler("status", ctx);
+
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(notify).toHaveBeenNthCalledWith(
+      1,
+      "gpt-enhance: metadata enabled; server compaction unknown.",
+      "info",
+    );
+  });
+});
+
 function fakePi(
   registerProvider: (name: string, config: Record<string, unknown>) => void,
 ): Parameters<typeof gptEnhance>[0] {
@@ -290,6 +366,126 @@ describe("Responses enhancement", () => {
     expect(compressionCapability(model)).toBe("unsupported");
   });
 
+  it("uses a successful manual compaction as the next response chain", async () => {
+    recordAssistantResponse(
+      {
+        role: "assistant",
+        provider: model.provider,
+        api: model.api,
+        model: model.id,
+        responseId: "resp_before_compaction",
+        stopReason: "stop",
+      },
+      model,
+    );
+    const fetch = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ id: "cmp_123", usage: { total_tokens: 42 } }), {
+          status: 200,
+        }),
+    ) as typeof globalThis.fetch;
+
+    await expect(
+      compactResponseChain(model, { apiKey: "test-key", headers: { "X-Proxy": "proxy" } }, fetch),
+    ).resolves.toEqual({ responseId: "cmp_123", usage: { total_tokens: 42 } });
+    expect(fetch).toHaveBeenCalledWith("https://example.com/v1/responses/compact", {
+      method: "POST",
+      headers: {
+        "X-Proxy": "proxy",
+        Authorization: "Bearer test-key",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ model: model.id, previous_response_id: "resp_before_compaction" }),
+    });
+
+    streamGptEnhancedResponses(model, context, { apiKey: "test" });
+    const options = mocks.stream.mock.calls[0]?.[2];
+    const payload = await options.onPayload(
+      {
+        model: model.id,
+        input: [
+          { role: "user", content: "hello" },
+          { type: "message", role: "assistant", content: "answer" },
+          { role: "user", content: "next" },
+        ],
+      },
+      model,
+    );
+    expect(payload).toMatchObject({
+      previous_response_id: "cmp_123",
+      input: [{ role: "user", content: "next" }],
+    });
+  });
+
+  it("uses full input when manual compaction has no response chain", async () => {
+    const fetch = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ id: "cmp_full", usage: { total_tokens: 9 } }), {
+          status: 200,
+        }),
+    ) as typeof globalThis.fetch;
+
+    await expect(
+      compactResponseChain(
+        model,
+        { apiKey: "test-key" },
+        {
+          input: [
+            { type: "message", role: "user", content: "question" },
+            { type: "message", role: "assistant", content: "answer" },
+          ],
+          fetch,
+        },
+      ),
+    ).resolves.toEqual({ responseId: "cmp_full", usage: { total_tokens: 9 } });
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
+      model: model.id,
+      input: [
+        { type: "message", role: "user", content: "question" },
+        { type: "message", role: "assistant", content: "answer" },
+      ],
+    });
+  });
+
+  it("leaves capability unknown when manual compaction fails", async () => {
+    recordAssistantResponse(
+      {
+        role: "assistant",
+        provider: model.provider,
+        api: model.api,
+        model: model.id,
+        responseId: "resp_before_compaction",
+        stopReason: "stop",
+      },
+      model,
+    );
+    const fetch = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ error: { message: "not supported" } }), { status: 404 }),
+    ) as typeof globalThis.fetch;
+
+    await expect(compactResponseChain(model, { apiKey: "test-key" }, fetch)).rejects.toThrow(
+      "Server compaction failed: not supported",
+    );
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    expect(compressionCapability(model)).toBe("unknown");
+    streamGptEnhancedResponses(model, context, { apiKey: "test" });
+    const options = mocks.stream.mock.calls[0]?.[2];
+    const payload = await options.onPayload(
+      {
+        model: model.id,
+        input: [
+          { role: "user", content: "hello" },
+          { type: "message", role: "assistant", content: "answer" },
+          { role: "user", content: "next" },
+        ],
+      },
+      model,
+    );
+    expect(payload).not.toHaveProperty("previous_response_id");
+  });
+
   it("does not retry a user-aborted request", async () => {
     const controller = new AbortController();
     controller.abort();
@@ -316,6 +512,100 @@ describe("Responses enhancement", () => {
       }),
     ).rejects.toMatchObject({ name: "AbortError" });
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("detects server compaction and consumes its local reset marker", async () => {
+    const sse = [
+      'data: {"type":"response.created","response":{"id":"resp_compact"}}',
+      'data: {"type":"response.output_item.added","item":{"type":"compaction_summary"}}',
+      'data: {"type":"response.completed","response":{"id":"resp_compact","status":"completed"}}',
+      "data: [DONE]",
+      "",
+    ].join("\n");
+    const fetch = vi.fn(
+      async () =>
+        new Response(sse, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        }),
+    ) as typeof globalThis.fetch;
+
+    streamGptEnhancedResponses(model, context, { apiKey: "test", fetch });
+    const options = mocks.stream.mock.calls[0]?.[2];
+    const payload = await options.onPayload(
+      { model: model.id, input: [{ role: "user", content: "hello" }], store: false },
+      model,
+    );
+    await options.fetch("https://example.com/v1/responses", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+
+    await expect(waitForServerCompaction(model)).resolves.toBe(true);
+    expect(consumeServerCompaction(model)).toBe(true);
+    expect(consumeServerCompaction(model)).toBe(false);
+  });
+
+  it("notifies the TUI and writes a local marker after server compaction", async () => {
+    const handlers = new Map<string, (...args: any[]) => unknown>();
+    await gptEnhance({
+      registerProvider: vi.fn(),
+      registerCommand: vi.fn(),
+      on: vi.fn((event: string, handler: (...args: any[]) => unknown) => {
+        handlers.set(event, handler);
+      }),
+    } as never);
+
+    const sse = 'data: {"type":"response.output_item.added","item":{"type":"compaction"}}\n';
+    const fetch = vi.fn(
+      async () =>
+        new Response(sse, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        }),
+    ) as typeof globalThis.fetch;
+    streamGptEnhancedResponses(model, context, { apiKey: "test", fetch });
+    const options = mocks.stream.mock.calls[0]?.[2];
+    const payload = await options.onPayload(
+      { model: model.id, input: [{ role: "user", content: "hello" }], store: false },
+      model,
+    );
+    await options.fetch("https://example.com/v1/responses", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+
+    const notify = vi.fn();
+    const extensionContext = { model, hasUI: true, ui: { notify } };
+    await handlers.get("message_end")?.(
+      {
+        message: {
+          role: "assistant",
+          provider: model.provider,
+          api: model.api,
+          model: model.id,
+          responseId: "resp_compacted",
+          stopReason: "stop",
+        },
+      },
+      extensionContext,
+    );
+    expect(notify).toHaveBeenCalledWith(
+      `OpenAI server compaction completed for ${model.provider}/${model.id}.`,
+      "warning",
+    );
+
+    expect(
+      handlers.get("session_before_compact")?.(
+        { preparation: { firstKeptEntryId: "entry-2", tokensBefore: 123 } },
+        extensionContext,
+      ),
+    ).toMatchObject({
+      compaction: {
+        firstKeptEntryId: "entry-2",
+        tokensBefore: 123,
+      },
+    });
   });
 
   it("uses previous_response_id and incremental messages after a successful probe", async () => {

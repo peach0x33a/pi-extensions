@@ -17,7 +17,26 @@ export type CompressionCapability = "unknown" | "supported" | "unsupported";
 type RuntimeState = {
   capability: CompressionCapability;
   responseId?: string;
+  serverCompactionPending?: boolean;
+  compactionInspection?: Promise<void>;
 };
+
+export type ManualCompactionResult = {
+  responseId: string;
+  usage?: unknown;
+};
+
+type RequestAuth = {
+  apiKey?: string;
+  headers?: Record<string, string>;
+};
+
+type ManualCompactionOptions = {
+  input?: unknown;
+  fetch?: FetchFunction;
+};
+
+type ManualCompactionOptionsInput = ManualCompactionOptions | FetchFunction;
 
 const runtimeByModel = new Map<string, RuntimeState>();
 const CONTINUATION_RESET_STATUSES = new Set([400, 404, 409, 422]);
@@ -57,6 +76,8 @@ export function recordAssistantResponse(message: unknown, model: unknown): void 
     const state = runtimeState(model);
     state.capability = "unknown";
     delete state.responseId;
+    delete state.serverCompactionPending;
+    delete state.compactionInspection;
     return;
   }
   if (
@@ -90,7 +111,134 @@ export function restoreAssistantResponse(model: unknown, messages: readonly unkn
 }
 
 export function clearContinuationState(): void {
-  for (const state of runtimeByModel.values()) delete state.responseId;
+  for (const state of runtimeByModel.values()) {
+    delete state.responseId;
+    delete state.serverCompactionPending;
+    delete state.compactionInspection;
+  }
+}
+
+function hasServerCompactionItem(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(hasServerCompactionItem);
+  if (!isRecord(value)) return false;
+  if (value.type === "compaction" || value.type === "compaction_summary") return true;
+  return (
+    hasServerCompactionItem(value.item) ||
+    hasServerCompactionItem(value.output) ||
+    hasServerCompactionItem(value.response)
+  );
+}
+
+function inspectServerCompaction(response: Response, state: RuntimeState): Promise<void> {
+  return response
+    .clone()
+    .text()
+    .then((text) => {
+      if (!text) return;
+      try {
+        if (hasServerCompactionItem(JSON.parse(text) as unknown)) {
+          state.serverCompactionPending = true;
+          return;
+        }
+      } catch {
+        // Streaming Responses bodies contain one JSON object per SSE data line.
+      }
+      for (const line of text.split(/\r?\n/)) {
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (!data || data === "[DONE]") continue;
+        try {
+          if (hasServerCompactionItem(JSON.parse(data) as unknown)) {
+            state.serverCompactionPending = true;
+            return;
+          }
+        } catch {
+          // Ignore non-JSON SSE data; Pi's parser will report protocol errors.
+        }
+      }
+    })
+    .catch(() => undefined);
+}
+
+export async function waitForServerCompaction(model: unknown): Promise<boolean> {
+  if (!isEnhanceableModel(model)) return false;
+  const state = runtimeState(model);
+  await state.compactionInspection;
+  return state.serverCompactionPending === true;
+}
+
+export function consumeServerCompaction(model: unknown): boolean {
+  if (!isEnhanceableModel(model)) return false;
+  const state = runtimeState(model);
+  const pending = state.serverCompactionPending === true;
+  delete state.serverCompactionPending;
+  return pending;
+}
+
+export function hasServerResponseChain(model: unknown): boolean {
+  return isEnhanceableModel(model) && Boolean(runtimeState(model).responseId);
+}
+
+function hasHeader(headers: Record<string, string>, name: string): boolean {
+  return Object.keys(headers).some((key) => key.toLowerCase() === name);
+}
+
+function compactEndpoint(baseUrl: string): string {
+  return `${baseUrl.replace(/\/+$/, "")}/responses/compact`;
+}
+
+function errorMessage(response: Response, body: unknown): string {
+  if (isRecord(body) && isRecord(body.error) && typeof body.error.message === "string") {
+    return body.error.message;
+  }
+  return `HTTP ${response.status} ${response.statusText}`.trim();
+}
+
+/** Compact the current server-side response chain without invoking Pi local compaction. */
+export async function compactResponseChain(
+  model: Model<any>,
+  auth: RequestAuth,
+  options: ManualCompactionOptionsInput = {},
+): Promise<ManualCompactionResult> {
+  if (!isEnhanceableModel(model)) {
+    throw new Error("Current model is not an eligible OpenAI Responses GPT model.");
+  }
+  const state = runtimeState(model);
+  const compactOptions: ManualCompactionOptions =
+    typeof options === "function" ? { fetch: options } : options;
+  if (!state.responseId && compactOptions.input === undefined) {
+    throw new Error("No server response chain or conversation input is available yet.");
+  }
+
+  const headers = { ...(model.headers ?? {}), ...(auth.headers ?? {}) } as Record<string, string>;
+  if (auth.apiKey && !hasHeader(headers, "authorization")) {
+    headers.Authorization = `Bearer ${auth.apiKey}`;
+  }
+  headers["Content-Type"] ??= "application/json";
+
+  const bodyPayload = state.responseId
+    ? { model: model.id, previous_response_id: state.responseId }
+    : { model: model.id, input: compactOptions.input };
+  const response = await (compactOptions.fetch ?? globalThis.fetch)(
+    compactEndpoint(model.baseUrl),
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify(bodyPayload),
+    },
+  );
+  const body: unknown = await response.json().catch(() => undefined);
+  if (!response.ok) throw new Error(`Server compaction failed: ${errorMessage(response, body)}`);
+  if (!isRecord(body) || typeof body.id !== "string" || !body.id) {
+    throw new Error("Server compaction returned no response id.");
+  }
+
+  state.capability = "supported";
+  state.responseId = body.id;
+  return {
+    responseId: body.id,
+    ...(isRecord(body) && "usage" in body ? { usage: body.usage } : {}),
+  };
 }
 
 export function resetRuntimeState(): void {
@@ -196,6 +344,7 @@ function createFallbackFetch(params: {
 
     if (first.ok) {
       params.state.capability = "supported";
+      params.state.compactionInspection = inspectServerCompaction(first, params.state);
       return first;
     }
     if (!original) return first;
@@ -214,6 +363,7 @@ function createFallbackFetch(params: {
       if (continued.ok) {
         params.state.capability = "supported";
         delete params.state.responseId;
+        params.state.compactionInspection = inspectServerCompaction(continued, params.state);
         return continued;
       }
     }

@@ -2,18 +2,23 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { ModelCost } from "@earendil-works/pi-ai";
+import { convertResponsesMessages } from "@earendil-works/pi-ai/api/openai-responses-shared";
+import type { Context, ModelCost } from "@earendil-works/pi-ai";
 import { loadConfig } from "./config.js";
 import { isEligibleGptModelId, resolveCodexModel } from "./metadata.js";
 import {
   clearContinuationState,
+  compactResponseChain,
   compressionCapability,
+  consumeServerCompaction,
+  hasServerResponseChain,
   isCompressionActive,
   isEnhanceableModel,
   recordAssistantResponse,
   resetRuntimeState,
   restoreAssistantResponse,
   streamGptEnhancedResponses,
+  waitForServerCompaction,
 } from "./stream.js";
 
 const AUTOFILL_REGISTERED_PROVIDERS = Symbol.for(
@@ -146,6 +151,24 @@ function branchMessages(ctx: {
     .flatMap((entry) => (entry.type === "message" && entry.message ? [entry.message] : []));
 }
 
+const OPENAI_TOOL_CALL_PROVIDERS = new Set(["openai", "openai-codex", "opencode"]);
+
+function standaloneCompactionInput(
+  model: Parameters<typeof convertResponsesMessages>[0],
+  ctx: Parameters<typeof branchMessages>[0] & { getSystemPrompt(): string },
+): unknown {
+  const messages = branchMessages(ctx);
+  if (messages.length === 0) {
+    throw new Error("No conversation messages are available for server compaction.");
+  }
+  const context = {
+    systemPrompt: ctx.getSystemPrompt(),
+    messages,
+    tools: [],
+  } as unknown as Context;
+  return convertResponsesMessages(model, context, OPENAI_TOOL_CALL_PROVIDERS);
+}
+
 export default async function gptEnhance(pi: ExtensionAPI): Promise<void> {
   const config = loadConfig();
   if (!config.enabled) return;
@@ -162,8 +185,15 @@ export default async function gptEnhance(pi: ExtensionAPI): Promise<void> {
     restoreAssistantResponse(event.model, branchMessages(ctx));
   });
 
-  pi.on("message_end", (event, ctx) => {
+  pi.on("message_end", async (event, ctx) => {
+    const serverCompacted = await waitForServerCompaction(ctx.model);
     recordAssistantResponse(event.message, ctx.model);
+    if (serverCompacted && config.notify && ctx.hasUI && isEnhanceableModel(ctx.model)) {
+      ctx.ui.notify(
+        `OpenAI server compaction completed for ${ctx.model.provider}/${ctx.model.id}.`,
+        "warning",
+      );
+    }
   });
 
   pi.on("session_before_switch", () => clearContinuationState());
@@ -174,6 +204,17 @@ export default async function gptEnhance(pi: ExtensionAPI): Promise<void> {
   let notified = false;
   pi.on("session_before_compact", (event, ctx) => {
     if (!isEnhanceableModel(ctx.model) || !isCompressionActive(ctx.model)) return undefined;
+    if (consumeServerCompaction(ctx.model)) {
+      return {
+        compaction: {
+          summary:
+            "OpenAI server compaction completed; this marker resets Pi's local context estimate.",
+          firstKeptEntryId: event.preparation.firstKeptEntryId,
+          tokensBefore: event.preparation.tokensBefore,
+          details: { source: "openai-server" },
+        },
+      };
+    }
     if (config.notify && ctx.hasUI && !notified) {
       notified = true;
       ctx.ui.notify(
@@ -185,18 +226,47 @@ export default async function gptEnhance(pi: ExtensionAPI): Promise<void> {
   });
 
   pi.registerCommand("gpt-enhance", {
-    description: "Show GPT enhancement status for the current model",
-    handler: async (_args, ctx) => {
+    description: "Show GPT enhancement status or compact the server response chain",
+    handler: async (args, ctx) => {
+      const subcommand = args.trim() || "status";
       const model = ctx.model;
       if (!isEnhanceableModel(model)) {
         ctx.ui.notify("Current model is not an eligible OpenAI Responses GPT model.", "info");
         return;
       }
-      const capability = compressionCapability(model);
-      ctx.ui.notify(
-        `gpt-enhance: metadata enabled; server compaction ${capability}.`,
-        capability === "unsupported" ? "warning" : "info",
-      );
+      if (subcommand === "status") {
+        const capability = compressionCapability(model);
+        ctx.ui.notify(
+          `gpt-enhance: metadata enabled; server compaction ${capability}.`,
+          capability === "unsupported" ? "warning" : "info",
+        );
+        return;
+      }
+      if (subcommand !== "compact") {
+        ctx.ui.notify("Usage: /gpt-enhance [status|compact]", "warning");
+        return;
+      }
+      if (!ctx.isIdle()) {
+        ctx.ui.notify("Server compaction requires an idle session.", "warning");
+        return;
+      }
+
+      const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model);
+      if (!auth.ok) {
+        ctx.ui.notify(`Server compaction failed: ${auth.error}`, "error");
+        return;
+      }
+      try {
+        const result = await compactResponseChain(
+          model,
+          auth,
+          hasServerResponseChain(model) ? {} : { input: standaloneCompactionInput(model, ctx) },
+        );
+        ctx.ui.notify(`Server compaction completed: ${result.responseId}.`, "info");
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        ctx.ui.notify(`${message} Pi local compaction was not run.`, "error");
+      }
     },
   });
 }
