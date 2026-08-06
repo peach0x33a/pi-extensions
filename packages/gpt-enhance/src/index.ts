@@ -10,11 +10,11 @@ import {
   compactResponseChain,
   compressionCapability,
   consumeServerCompaction,
-  hasServerResponseChain,
   isCompressionActive,
   isEnhanceableModel,
   recordAssistantResponse,
   resetRuntimeState,
+  refreshCachedCapabilities,
   restoreAssistantResponse,
   streamGptEnhancedResponses,
   waitForServerCompaction,
@@ -308,7 +308,8 @@ export default async function gptEnhance(pi: ExtensionAPI): Promise<void> {
   });
 
   pi.registerCommand("gpt-enhance", {
-    description: "Show GPT enhancement status or compact the server response chain",
+    description:
+      "Show GPT enhancement status, refresh capabilities, or compact the server response chain",
     handler: async (args, ctx) => {
       const subcommand = args.trim() || "status";
       const model = ctx.model;
@@ -324,8 +325,16 @@ export default async function gptEnhance(pi: ExtensionAPI): Promise<void> {
         );
         return;
       }
+      if (subcommand === "update") {
+        await refreshCachedCapabilities(model);
+        ctx.ui.notify(
+          `gpt-enhance: capability cache cleared for ${model.provider}/${model.id}; the next request will probe it again.`,
+          "info",
+        );
+        return;
+      }
       if (subcommand !== "compact") {
-        ctx.ui.notify("Usage: /gpt-enhance [status|compact]", "warning");
+        ctx.ui.notify("Usage: /gpt-enhance [status|compact|update]", "warning");
         return;
       }
       if (!ctx.isIdle()) {
@@ -339,11 +348,9 @@ export default async function gptEnhance(pi: ExtensionAPI): Promise<void> {
         return;
       }
       try {
-        const result = await compactResponseChain(
-          model,
-          auth,
-          hasServerResponseChain(model) ? {} : { input: standaloneCompactionInput(model, ctx) },
-        );
+        const result = await compactResponseChain(model, auth, {
+          input: standaloneCompactionInput(model, ctx),
+        });
         ctx.ui.notify(`Server compaction completed: ${result.responseId}.`, "info");
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);

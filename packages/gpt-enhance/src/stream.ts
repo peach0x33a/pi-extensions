@@ -10,6 +10,13 @@ import {
   streamSimpleOpenAIResponses,
 } from "@earendil-works/pi-ai/compat";
 import { loadConfig } from "./config.js";
+import {
+  cachedPreviousResponseIdCapability,
+  cachedResponsesCapabilitySync,
+  clearCachedCapabilities,
+  recordPreviousResponseIdCapability,
+  recordResponsesCapability,
+} from "./capabilities.js";
 import { isEligibleGptModelId } from "./metadata.js";
 
 export type CompressionCapability = "unknown" | "supported" | "unsupported";
@@ -194,6 +201,16 @@ function errorMessage(response: Response, body: unknown): string {
   return `HTTP ${response.status} ${response.statusText}`.trim();
 }
 
+function isPreviousResponseIdUnsupported(response: Response, body: unknown): boolean {
+  const message = errorMessage(response, body).toLowerCase();
+  return (
+    message.includes("previous_response_id") &&
+    (message.includes("not supported") ||
+      message.includes("unsupported") ||
+      message.includes("only supported"))
+  );
+}
+
 /** Compact the current server-side response chain without invoking Pi local compaction. */
 export async function compactResponseChain(
   model: Model<any>,
@@ -206,7 +223,10 @@ export async function compactResponseChain(
   const state = runtimeState(model);
   const compactOptions: ManualCompactionOptions =
     typeof options === "function" ? { fetch: options } : options;
-  if (!state.responseId && compactOptions.input === undefined) {
+  const previousResponseId = state.responseId;
+  const cachedCapability = await cachedPreviousResponseIdCapability(model);
+  const usePreviousResponseId = Boolean(previousResponseId) && cachedCapability !== "unsupported";
+  if (!usePreviousResponseId && compactOptions.input === undefined) {
     throw new Error("No server response chain or conversation input is available yet.");
   }
 
@@ -216,29 +236,59 @@ export async function compactResponseChain(
   }
   headers["Content-Type"] ??= "application/json";
 
-  const bodyPayload = state.responseId
-    ? { model: model.id, previous_response_id: state.responseId }
-    : { model: model.id, input: compactOptions.input };
-  const response = await (compactOptions.fetch ?? globalThis.fetch)(
-    compactEndpoint(model.baseUrl),
-    {
+  const fetchImpl = compactOptions.fetch ?? globalThis.fetch;
+  const request = async (payload: Record<string, unknown>) => {
+    const response = await fetchImpl(compactEndpoint(model.baseUrl), {
       method: "POST",
       headers,
-      body: JSON.stringify(bodyPayload),
-    },
+      body: JSON.stringify(payload),
+    });
+    const body: unknown = await response.json().catch(() => undefined);
+    return { response, body };
+  };
+
+  let usedPreviousResponseId = usePreviousResponseId;
+  let result = await request(
+    usePreviousResponseId
+      ? { model: model.id, previous_response_id: previousResponseId }
+      : { model: model.id, input: compactOptions.input },
   );
-  const body: unknown = await response.json().catch(() => undefined);
-  if (!response.ok) throw new Error(`Server compaction failed: ${errorMessage(response, body)}`);
-  if (!isRecord(body) || typeof body.id !== "string" || !body.id) {
+
+  if (
+    usedPreviousResponseId &&
+    !result.response.ok &&
+    compactOptions.input !== undefined &&
+    isPreviousResponseIdUnsupported(result.response, result.body)
+  ) {
+    await recordPreviousResponseIdCapability(model, "unsupported");
+    usedPreviousResponseId = false;
+    result = await request({ model: model.id, input: compactOptions.input });
+  }
+
+  if (!result.response.ok) {
+    throw new Error(`Server compaction failed: ${errorMessage(result.response, result.body)}`);
+  }
+  if (!isRecord(result.body) || typeof result.body.id !== "string" || !result.body.id) {
     throw new Error("Server compaction returned no response id.");
   }
 
+  if (usedPreviousResponseId) {
+    await recordPreviousResponseIdCapability(model, "supported");
+  }
+  await recordResponsesCapability(model, "supported");
   state.capability = "supported";
-  state.responseId = body.id;
+  state.responseId = result.body.id;
   return {
-    responseId: body.id,
-    ...(isRecord(body) && "usage" in body ? { usage: body.usage } : {}),
+    responseId: result.body.id,
+    ...("usage" in result.body ? { usage: result.body.usage } : {}),
   };
+}
+
+export async function refreshCachedCapabilities(model: unknown): Promise<boolean> {
+  if (!isEnhanceableModel(model)) return false;
+  await clearCachedCapabilities(model);
+  runtimeState(model).capability = "unknown";
+  return true;
 }
 
 export function resetRuntimeState(): void {
@@ -337,6 +387,7 @@ function createFallbackFetch(params: {
       const fallback = await fetchImpl(input, { ...init, body: JSON.stringify(original) });
       if (fallback.ok) {
         params.state.capability = "unsupported";
+        void recordResponsesCapability(params.model, "unsupported");
         delete params.state.responseId;
       }
       return fallback;
@@ -344,6 +395,7 @@ function createFallbackFetch(params: {
 
     if (first.ok) {
       params.state.capability = "supported";
+      void recordResponsesCapability(params.model, "supported");
       params.state.compactionInspection = inspectServerCompaction(first, params.state);
       return first;
     }
@@ -362,6 +414,7 @@ function createFallbackFetch(params: {
       });
       if (continued.ok) {
         params.state.capability = "supported";
+        void recordResponsesCapability(params.model, "supported");
         delete params.state.responseId;
         params.state.compactionInspection = inspectServerCompaction(continued, params.state);
         return continued;
@@ -371,6 +424,7 @@ function createFallbackFetch(params: {
     const fallback = await fetchImpl(input, { ...init, body: JSON.stringify(original) });
     if (fallback.ok) {
       params.state.capability = "unsupported";
+      void recordResponsesCapability(params.model, "unsupported");
       delete params.state.responseId;
     }
     return fallback;
@@ -387,6 +441,12 @@ export const streamGptEnhancedResponses: StreamFunction = (model, context, optio
   }
 
   const state = runtimeState(typedModel);
+  if (
+    state.capability === "unknown" &&
+    cachedResponsesCapabilitySync(typedModel) === "unsupported"
+  ) {
+    state.capability = "unsupported";
+  }
   if (state.capability === "unsupported") {
     return streamSimpleByApi(model, context, typedOptions);
   }

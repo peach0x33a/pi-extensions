@@ -37,6 +37,7 @@ pi -e ./packages/gpt-enhance
 ```text
 /gpt-enhance status
 /gpt-enhance compact
+/gpt-enhance update
 ```
 
 `/gpt-enhance` 等同于 `/gpt-enhance status`，显示当前模型的服务端压缩能力状态：
@@ -45,7 +46,9 @@ pi -e ./packages/gpt-enhance
 - `supported`：服务端增强请求成功；Pi 本地压缩会被取消。
 - `unsupported`：Provider 拒绝增强能力；Pi 本地压缩会运行。
 
-`/gpt-enhance compact` 仅在会话空闲且当前模型合格时，直接向该 Provider 发送 `POST /responses/compact`：已有 Responses `responseId` 时使用 `previous_response_id`，没有时使用当前分支构造完整 `input`。成功后将返回的 compaction response ID 用作后续请求的 `previous_response_id`，不会生成 Pi 的本地 `[compaction]` 会话条目。
+`/gpt-enhance compact` 仅在会话空闲且当前模型合格时，直接向该 Provider 发送 `POST /responses/compact`。已有 Responses `responseId` 且能力未知或已确认支持时，先使用 `previous_response_id`；Provider 明确拒绝该参数时，命令会立即以当前完整会话 `input` 重试，并缓存此 Provider 的结果。已缓存为不支持时，后续手动压缩直接发送完整 `input`，不会再发送已知会失败的参数。成功后将返回的 compaction response ID 用作后续请求的 `previous_response_id`，不会生成 Pi 的本地 `[compaction]` 会话条目。
+
+`/gpt-enhance update` 会清除当前 `provider + api + model + baseUrl` 的能力缓存，使下一次 Responses 或手动 compact 请求重新探测。它不发送额外请求，因此不会产生模型调用或意外压缩会话。
 
 手动服务端压缩失败时，命令只显示错误，**不会**调用 Pi 本地压缩，也不会修改当前服务端响应链。Provider 未实现 `/responses/compact` 时可安全使用该命令验证支持情况。
 
@@ -100,6 +103,8 @@ pi -e ./packages/gpt-enhance
 - `notify`：首次跳过 Pi 压缩时显示通知
 
 对应环境变量：
+
+能力缓存写入 `~/.pi/agent/gpt-enhance-capabilities.json`，按 Provider、API、模型 ID 和完整 base URL 隔离，记录 Responses 和 `previous_response_id` 的支持状态及更新时间。缓存不包含 API key、请求内容或响应内容。
 
 - `PI_GPT_ENHANCE_ENABLED`
 - `PI_GPT_ENHANCE_COMPRESSION`

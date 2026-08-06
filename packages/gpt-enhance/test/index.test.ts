@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { rmSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   stream: vi.fn(() => ({ stream: true })),
@@ -30,6 +31,10 @@ import {
   streamGptEnhancedResponses,
   waitForServerCompaction,
 } from "../src/stream";
+import {
+  cachedPreviousResponseIdCapability,
+  recordPreviousResponseIdCapability,
+} from "../src/capabilities";
 import { codexSourceModel, isEligibleGptModelId } from "../src/metadata";
 import { loadConfig } from "../src/config";
 import gptEnhance, { enhanceConfiguredModel } from "../src/index";
@@ -55,6 +60,11 @@ const context = {
   messages: [{ role: "user", content: "hello", timestamp: 1 }],
   tools: [],
 };
+
+beforeEach(() => {
+  vi.stubEnv("PI_GPT_ENHANCE_CAPABILITIES_FILE", "/tmp/pi-gpt-enhance-capabilities-test.json");
+  rmSync("/tmp/pi-gpt-enhance-capabilities-test.json", { force: true });
+});
 
 afterEach(() => {
   resetRuntimeState();
@@ -221,6 +231,10 @@ describe("Commands", () => {
       compact,
       modelRegistry: { getApiKeyAndHeaders: vi.fn(async () => ({ ok: true, apiKey: "test-key" })) },
       ui: { notify },
+      sessionManager: {
+        getBranch: () => [{ type: "message", message: { role: "user", content: "hello" } }],
+      },
+      getSystemPrompt: () => "system",
     });
 
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -228,6 +242,29 @@ describe("Commands", () => {
     expect(notify).toHaveBeenCalledWith(
       expect.stringContaining("Pi local compaction was not run."),
       "error",
+    );
+  });
+
+  it("clears current provider capabilities with update", async () => {
+    const commands = new Map<string, { handler: (args: string, ctx: any) => Promise<void> }>();
+    await gptEnhance({
+      registerProvider: vi.fn(),
+      registerCommand: vi.fn(
+        (name: string, options: { handler: (args: string, ctx: any) => Promise<void> }) => {
+          commands.set(name, options);
+        },
+      ),
+      on: vi.fn(),
+    } as never);
+    await recordPreviousResponseIdCapability(model, "unsupported");
+    const notify = vi.fn();
+
+    await commands.get("gpt-enhance")?.handler("update", { model, ui: { notify } });
+
+    await expect(cachedPreviousResponseIdCapability(model)).resolves.toBe("unknown");
+    expect(notify).toHaveBeenCalledWith(
+      expect.stringContaining("capability cache cleared"),
+      "info",
     );
   });
 
@@ -415,6 +452,68 @@ describe("Responses enhancement", () => {
       previous_response_id: "cmp_123",
       input: [{ role: "user", content: "next" }],
     });
+  });
+
+  it("retries unsupported previous_response_id with full input and caches the fallback", async () => {
+    recordAssistantResponse(
+      {
+        role: "assistant",
+        provider: model.provider,
+        api: model.api,
+        model: model.id,
+        responseId: "resp_before_compaction",
+        stopReason: "stop",
+      },
+      model,
+    );
+    const input = [{ type: "message", role: "user", content: "question" }];
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: {
+              message: "previous_response_id is only supported on Responses WebSocket v2",
+            },
+          }),
+          { status: 400 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: "cmp_fallback" }), { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: "cmp_cached" }), { status: 200 }),
+      ) as typeof globalThis.fetch;
+
+    await expect(
+      compactResponseChain(model, { apiKey: "test-key" }, { input, fetch }),
+    ).resolves.toEqual({
+      responseId: "cmp_fallback",
+    });
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
+      model: model.id,
+      previous_response_id: "resp_before_compaction",
+    });
+    expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({ model: model.id, input });
+
+    resetRuntimeState();
+    recordAssistantResponse(
+      {
+        role: "assistant",
+        provider: model.provider,
+        api: model.api,
+        model: model.id,
+        responseId: "resp_after_restart",
+        stopReason: "stop",
+      },
+      model,
+    );
+    await expect(
+      compactResponseChain(model, { apiKey: "test-key" }, { input, fetch }),
+    ).resolves.toEqual({
+      responseId: "cmp_cached",
+    });
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(String(fetch.mock.calls[2]?.[1]?.body))).toEqual({ model: model.id, input });
   });
 
   it("uses full input when manual compaction has no response chain", async () => {
