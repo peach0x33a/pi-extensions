@@ -102,10 +102,10 @@ pi -e /absolute/path/to/pi-extensions/packages/autofill-model-metadata --list-mo
 
 扩展同时读取两个文件：
 
-| 文件                            | 作用                                                   |
-| ------------------------------- | ------------------------------------------------------ |
-| `~/.pi/agent/models.json`       | Pi Provider、连接信息、凭据和模型 ID                   |
-| `~/.pi/agent/auto-models.jsonc` | Pi 模型到 models.dev 模型的显式映射，以及缓存/调试选项 |
+| 文件                            | 作用                                                            |
+| ------------------------------- | --------------------------------------------------------------- |
+| `~/.pi/agent/models.json`       | Pi Provider、连接信息、凭据和模型 ID                            |
+| `~/.pi/agent/auto-models.jsonc` | Pi 模型到 models.dev 或 Codex 模型的显式映射，以及缓存/调试选项 |
 
 ### 1. 配置 `models.json`
 
@@ -177,7 +177,7 @@ Provider 名称和模型 ID 是本地标识，可以与 models.dev 中的名称�
 
 ```text
 Pi Provider 名称
-  └── Pi 模型 ID: models.dev Provider ID/models.dev 模型 ID
+  └── Pi 模型 ID: 元数据源/模型 ID
 ```
 
 例如：
@@ -195,13 +195,29 @@ Pi Provider 名称
 
 models.dev 来源可以在 <https://models.dev> 或 <https://models.dev/api.json> 中查询。
 
+对于 models.dev 没有收录的 Codex GPT 模型，可以直接使用 `codex/<model-id>`：
+
+```jsonc
+{
+  "mapping": {
+    "my-responses-provider": {
+      "gpt-5.6-sol": "codex/gpt-5.6-sol",
+    },
+  },
+}
+```
+
+Codex 来源来自独立的 `pi-codex-gpt-metadata` 目录包；如果所有映射都以 `codex/` 开头，初始化时不会下载 models.dev 数据。`pi-autofill-model-metadata` 不依赖 `pi-gpt-enhance`，单独安装时 models.dev 和 Codex 元数据填充均可使用。
+
+如需 OpenAI Responses 服务端压缩，可另外安装 [`pi-gpt-enhance`](../gpt-enhance)。两个扩展分别注册模型元数据和请求流，Pi 会合并 Provider 配置，安装及加载顺序不影响最终结果。
+
 ## 严格映射策略
 
 本扩展采用 fail-closed 策略。对于 `mapping` 中出现的每个 Provider：
 
 - `models.json` 中的每个模型都必须有映射。
 - 映射中不能出现 `models.json` 未声明的模型。
-- 每个映射来源都必须能在指定的 models.dev Provider 内解析。
+- 每个映射来源都必须能在指定的 models.dev Provider 或共享 Codex 目录内解析。
 - 不会跨 Provider 搜索同名模型。
 - 不会选择“第一个匹配项”：大小写不敏感匹配出现多个候选时，该来源视为解析失败。
 - 被映射的 Provider 及其模型字段必须通过类型校验，校验失败会中止注册。
@@ -212,7 +228,7 @@ models.dev 来源可以在 <https://models.dev> 或 <https://models.dev/api.json
 
 ## 填充字段与覆盖规则
 
-扩展从 models.dev 填充：
+扩展从 models.dev 或共享 Codex 目录填充：
 
 | models.dev         | Pi                                |
 | ------------------ | --------------------------------- |
@@ -225,6 +241,8 @@ models.dev 来源可以在 <https://models.dev> 或 <https://models.dev/api.json
 | `cost.output`      | `cost.output`                     |
 | `cost.cache_read`  | `cost.cacheRead`                  |
 | `cost.cache_write` | `cost.cacheWrite`                 |
+
+Codex 来源还会填充对应模型的 `thinkingLevelMap`、Responses `compat` 能力和分级价格。
 
 如果 `models.json` 的模型对象明确设置了以下字段，用户值将覆盖 models.dev 的默认值：
 

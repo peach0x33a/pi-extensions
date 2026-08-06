@@ -85,6 +85,34 @@ describe("autoModelConfig", () => {
     });
   });
 
+  it("registers Codex metadata without downloading models.dev data", async () => {
+    mocks.loadConfig.mockResolvedValue({
+      mapping: { proxy: { "gpt-5.6-sol": "codex/gpt-5.6-sol" } },
+    });
+    mocks.loadPiModelsConfig.mockResolvedValue({
+      providers: {
+        proxy: {
+          baseUrl: "https://example.com/v1",
+          apiKey: "$PROXY_KEY",
+          api: "openai-responses",
+          models: [{ id: "gpt-5.6-sol" }],
+        },
+      },
+    });
+    const registered: Array<{ name: string; config: ProviderConfig }> = [];
+
+    await autoModelConfig(fakePi((name, config) => registered.push({ name, config })));
+
+    expect(mocks.cacheGet).not.toHaveBeenCalled();
+    expect(registered[0]?.config.models[0]).toMatchObject({
+      id: "gpt-5.6-sol",
+      contextWindow: 272000,
+      maxTokens: 128000,
+      thinkingLevelMap: { minimal: "low", max: "max" },
+    });
+    expect(registered[0]?.config).not.toHaveProperty("streamSimple");
+  });
+
   it("does not write routine output when separate runtimes initialize the extension", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);

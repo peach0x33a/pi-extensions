@@ -1,11 +1,17 @@
+import { codexSourceModel } from "pi-codex-gpt-metadata";
 import { validateModelsDevModel } from "./cache";
 import { errorMessage, LOG_PREFIX } from "./util";
 import type { ModelsDevData, ModelsDevModel } from "./types";
 
 export interface Resolution {
   data: ModelsDevModel;
-  /** Exact configured models.dev source, e.g. openai/gpt-4o. */
+  /** Exact configured metadata source, e.g. openai/gpt-4o or codex/gpt-5.6-sol. */
   source: string;
+  piMetadata?: {
+    thinkingLevelMap: Record<string, string | null>;
+    compat: Record<string, boolean>;
+    cost: import("./types-ext").ModelCost;
+  };
 }
 
 /**
@@ -13,6 +19,31 @@ export interface Resolution {
  * No global fallback: metadata may differ between source providers.
  */
 export function resolveModel(modelsDev: ModelsDevData, target: string): Resolution | null {
+  const codexModel = codexSourceModel(target);
+  if (codexModel) {
+    return {
+      source: target,
+      data: {
+        id: codexModel.id,
+        name: codexModel.name,
+        reasoning: codexModel.reasoning,
+        modalities: { input: codexModel.input },
+        cost: {
+          input: codexModel.cost.input,
+          output: codexModel.cost.output,
+          cache_read: codexModel.cost.cacheRead,
+          cache_write: codexModel.cost.cacheWrite,
+        },
+        limit: { context: codexModel.contextWindow, output: codexModel.maxTokens },
+      },
+      piMetadata: {
+        thinkingLevelMap: codexModel.thinkingLevelMap,
+        compat: codexModel.compat,
+        cost: codexModel.cost,
+      },
+    };
+  }
+
   const slashIndex = target.indexOf("/");
   if (slashIndex <= 0 || slashIndex === target.length - 1) {
     console.warn(

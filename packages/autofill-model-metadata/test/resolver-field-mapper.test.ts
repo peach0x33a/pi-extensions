@@ -13,6 +13,15 @@ describe("resolveModel", () => {
     expect(resolveModel(modelsDev("Model-X"), "source/model-x")?.data.id).toBe("Model-X");
   });
 
+  it("resolves Codex metadata without consulting models.dev", () => {
+    const resolved = resolveModel({}, "codex/gpt-5.6-sol");
+    expect(resolved?.data).toMatchObject({
+      id: "gpt-5.6-sol",
+      limit: { context: 272000, output: 128000 },
+    });
+    expect(resolved?.piMetadata?.thinkingLevelMap.max).toBe("max");
+  });
+
   it("rejects malformed source paths", () => {
     expect(resolveModel(modelsDev(), "source-only")).toBeNull();
   });

@@ -32,6 +32,7 @@
     "typecheck": "bun run --workspaces --if-present typecheck"
   },
   "devDependencies": {
+    "@earendil-works/pi-ai": "0.83.0",
     "@earendil-works/pi-coding-agent": "0.83.0",
     "@types/node": "24.12.4",
     "prettier": "3.9.6",

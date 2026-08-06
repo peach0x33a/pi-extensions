@@ -1,0 +1,42 @@
+{
+  "name": "pi-codex-gpt-metadata",
+  "version": "0.1.0",
+  "description": "Shared Codex GPT model metadata for Pi extensions",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "pi",
+    "openai",
+    "gpt",
+    "codex",
+    "model-metadata"
+  ],
+  "files": [
+    "metadata.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "exports": {
+    ".": "./metadata.ts"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/peach0x33a/pi-extensions.git",
+    "directory": "packages/codex-gpt-metadata"
+  },
+  "homepage": "https://github.com/peach0x33a/pi-extensions/tree/main/packages/codex-gpt-metadata#readme",
+  "bugs": {
+    "url": "https://github.com/peach0x33a/pi-extensions/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "check": "bun run typecheck && bun run test"
+  },
+  "devDependencies": {
+    "vitest": "^4.1.5"
+  }
+}

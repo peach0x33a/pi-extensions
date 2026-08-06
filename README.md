@@ -1,19 +1,21 @@
 # pi-extensions
 
-个人 Pi 扩展合集，使用 Bun workspace 管理。每个扩展都是一个独立的 Pi package，仓库根目录同时聚合所有扩展，便于整仓加载。
+个人 Pi 扩展合集，使用 Bun workspace 管理。每个扩展都是一个独立的 Pi package；共享代码放在不含 Pi 入口的普通 workspace 包中。仓库根目录聚合所有扩展，便于整仓加载。
 
 ## 扩展导航
 
-| 扩展                                                            | 状态   | 说明                                                                       |
-| --------------------------------------------------------------- | ------ | -------------------------------------------------------------------------- |
-| [`autofill-model-metadata`](./packages/autofill-model-metadata) | 可用   | 从 [models.dev](https://models.dev) 为 Pi 自定义 Provider 补全模型元数据。 |
-| [`openai-server-compact`](./packages/openai-server-compact)     | 开发中 | OpenAI 服务端压缩扩展，目前仅包含基础包骨架。                              |
+| 扩展                                                            | 状态 | 说明                                                                         |
+| --------------------------------------------------------------- | ---- | ---------------------------------------------------------------------------- |
+| [`autofill-model-metadata`](./packages/autofill-model-metadata) | 可用 | 从 [models.dev](https://models.dev) 为 Pi 自定义 Provider 补全模型元数据。   |
+| [`gpt-enhance`](./packages/gpt-enhance)                         | 可用 | 为 Responses GPT 模型补全 Codex 元数据，并启用 OpenAI 服务端压缩与自动回退。 |
+
+共享目录由 [`pi-codex-gpt-metadata`](./packages/codex-gpt-metadata) 提供；它不是 Pi 扩展，只用于避免两个扩展互相依赖或复制 Codex 模型数据。
 
 ## 目录结构
 
 ```text
 .
-├── packages/                 # 每个子目录是一个独立扩展
+├── packages/                 # 独立扩展及不含 Pi 入口的共享包
 ├── scripts/                  # 仓库维护脚本
 ├── package.json              # 根 workspace 与整仓 Pi manifest
 ├── bun.lock                  # 全仓唯一依赖锁文件
@@ -70,6 +72,7 @@ bun run test           # 测试所有含 test 脚本的 workspace
 ## 包约定
 
 - 新扩展入口统一为 `packages/<name>/src/index.ts`；迁入的既有扩展可以暂时保留根级 `index.ts`。
+- 共享 workspace 包不得声明 `pi.extensions`，也不得使用会被根 manifest 匹配的 `src/index.ts` 入口。
 - Pi 自带的包放入 `peerDependencies`，版本范围使用 `*`，避免重复安装运行时。
 - 第三方运行时依赖放入对应扩展的 `dependencies`，不能只放在根目录。
 - 新扩展默认带有 `"private": true`。发布到 npm 前应移除该字段，并补充许可证、仓库和发布配置。
@@ -169,7 +172,7 @@ workflow 在存在 `NPM_TOKEN` 时使用 token；secret 删除后，npm CLI 会�
 
 `autofill-model-metadata` 的设计和实现参考了 [opencode-auto-model-config](https://github.com/chisaato/opencode-auto-model-config)，这是一个为 OpenCode 提供类似模型元数据自动填充功能的插件。感谢原作者 chisaato 的工作与启发。
 
-模型元数据来自 [models.dev](https://models.dev)。数据准确性和更新频率由 models.dev 提供；代理服务的实际限制可能不同，应以服务商文档为准，并在 `models.json` 中使用用户覆盖字段进行修正。
+模型元数据默认来自 [models.dev](https://models.dev)；`gpt-enhance` 额外依据 [OpenAI Codex CLI](https://github.com/openai/codex) 的模型目录提供 Codex GPT 元数据。数据准确性和更新频率由各自上游提供；代理服务的实际限制可能不同，应以服务商文档为准，并在 `models.json` 中使用用户覆盖字段进行修正。
 
 ## 许可证
 

@@ -1,0 +1,104 @@
+# pi-gpt-enhance
+
+为 Pi 中通过 OpenAI Responses 协议调用的 GPT 模型补充 Codex 模型元数据，并启用 OpenAI 服务端上下文压缩。
+
+扩展只匹配同时满足以下条件的模型：
+
+- `api` 为 `openai-responses`
+- 模型 ID 以 `gpt-` 或 `openai/gpt-` 开头
+
+其他 API、Provider 和模型不会被修改。
+
+## 安装
+
+```bash
+pi install npm:pi-gpt-enhance
+```
+
+从本仓库临时运行：
+
+```bash
+pi -e ./packages/gpt-enhance
+```
+
+## 工作方式
+
+正常请求仍使用 Pi 内置的 OpenAI Responses 实现。服务端压缩参数遵循 [OpenAI Compaction 指南](https://developers.openai.com/api/docs/guides/compaction)，扩展只在请求边界增加以下行为：
+
+1. 首次符合条件的请求加入 `store: true` 和 `context_management`，压缩阈值默认为上下文窗口的 90%。
+2. 后端接受请求后，将该 Provider/模型标记为支持服务端压缩，并使用 `previous_response_id` 发送后续增量上下文。
+3. 只有能力探测成功后，扩展才会取消 Pi 的本地对话压缩。
+4. 若后端以 `400`、`404`、`409` 或 `422` 拒绝增强请求，扩展会在同一次调用中使用原始无压缩 payload 重试；重试成功后恢复 Pi 本地压缩。
+5. 切换模型、会话、分支或退出时清理响应链状态，避免跨 Provider 污染。
+
+运行 `/gpt-enhance` 可以查看当前模型的服务端压缩状态。
+
+> 启用后会设置 `store: true`，请求内容会按 OpenAI Responses 的存储策略保留在服务端。代理 Provider 是否遵循相同策略取决于该 Provider。
+
+## Codex 元数据
+
+元数据由独立的 `pi-codex-gpt-metadata` 目录包提供，数据来自 Codex CLI 仓库中的 `codex-rs/models-manager/models.json` 和 `ModelInfo::auto_compact_token_limit()`；本版本核对的上游提交为 [`fa5d5ae`](https://github.com/openai/codex/commit/fa5d5ae047d1891a2f816c22d9ed926a0728ba47)：
+
+- Codex 当前目录中的 GPT 模型有效上下文窗口为 `272000`
+- 模型未给出单独阈值时，Codex 使用上下文窗口的 90%，即 `244800`
+- 输出上限使用 Pi/OpenAI Responses 所需的 `128000`
+- 思考等级按各 Codex 模型能力注册；Pi 0.83 的 `ThinkingLevel` 最高为 `max`，因此 Sol/Terra 的 Codex `ultra` 暂时无法暴露，其余 `low`、`medium`、`high`、`xhigh`、`max` 均保留
+
+当前提供 `gpt-5.2`、`gpt-5.4`、`gpt-5.4-mini`、`gpt-5.5`、`gpt-5.6-luna`、`gpt-5.6-sol` 和 `gpt-5.6-terra`。未知的 `gpt-*` 仍可使用压缩能力探测，但扩展不会凭空填入其元数据。
+
+### 与 autofill-model-metadata 联动
+
+`pi-autofill-model-metadata` 支持 `codex/<model-id>` 数据源。例如：
+
+```jsonc
+{
+  "mapping": {
+    "my-responses-provider": {
+      "gpt-5.6-sol": "codex/gpt-5.6-sol",
+    },
+  },
+}
+```
+
+这样会使用共享 Codex 目录，而不是 models.dev。`pi-autofill-model-metadata` 与本扩展没有互相依赖：前者注册模型元数据，本扩展注册增强请求流，Pi 会合并两部分 Provider 配置，因此安装及加载顺序不影响结果。`~/.pi/agent/models.json` 中显式设置的 `name`、`contextWindow`、`maxTokens`、`reasoning`、`input`、`cost`、`thinkingLevelMap`、`compat` 等字段仍拥有最高优先级。
+
+## 配置
+
+默认无需配置。全局配置位于 `~/.pi/agent/gpt-enhance.json`，项目配置位于 `.pi/gpt-enhance.json`，项目值优先：
+
+```json
+{
+  "enabled": true,
+  "compression": true,
+  "thresholdRatio": 0.9,
+  "notify": false
+}
+```
+
+可选字段：
+
+- `enabled`：完全启用或禁用扩展
+- `compression`：只禁用服务端压缩，保留元数据注册
+- `compactThreshold`：直接指定 token 阈值，优先于 `thresholdRatio`
+- `thresholdRatio`：按模型上下文窗口计算阈值，最大限制为 0.95
+- `notify`：首次跳过 Pi 压缩时显示通知
+
+对应环境变量：
+
+- `PI_GPT_ENHANCE_ENABLED`
+- `PI_GPT_ENHANCE_COMPRESSION`
+- `PI_GPT_ENHANCE_COMPACT_THRESHOLD`
+- `PI_GPT_ENHANCE_THRESHOLD_RATIO`
+- `PI_GPT_ENHANCE_NOTIFY`
+
+## 开发验证
+
+```bash
+bun run --filter pi-gpt-enhance typecheck
+bun run --filter pi-gpt-enhance test
+pi -e ./packages/gpt-enhance
+```
+
+## 来源与许可
+
+实现参考 [OpenAI Codex CLI](https://github.com/openai/codex) 的模型目录、上下文窗口、reasoning 等级和自动压缩阈值逻辑；服务端能力探测使用 OpenAI Responses 的 `context_management` 参数。仓库不包含 Codex 源码。MIT License。

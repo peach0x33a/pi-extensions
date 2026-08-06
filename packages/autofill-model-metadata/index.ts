@@ -34,12 +34,17 @@ export default async function autoModelConfig(pi: ExtensionAPI): Promise<void> {
   }
 
   const cache = new ModelsDevCache(config);
-  let modelsDev;
-  try {
-    modelsDev = await cache.get();
-  } catch (error) {
-    console.error(`${LOG_PREFIX} Failed to load models.dev data: ${errorMessage(error)}`);
-    return;
+  let modelsDev = {};
+  const needsModelsDev = Object.values(config.mapping).some((provider) =>
+    Object.values(provider).some((source) => !source.startsWith("codex/")),
+  );
+  if (needsModelsDev) {
+    try {
+      modelsDev = await cache.get();
+    } catch (error) {
+      console.error(`${LOG_PREFIX} Failed to load models.dev data: ${errorMessage(error)}`);
+      return;
+    }
   }
 
   const registrations: Array<{ name: string; config: ProviderConfig }> = [];
@@ -61,12 +66,26 @@ export default async function autoModelConfig(pi: ExtensionAPI): Promise<void> {
         continue;
       }
 
-      const filled = modelFromModelsDev(modelId, resolved.data);
+      const fromSource = modelFromModelsDev(modelId, resolved.data);
+      const filled: ProviderModelConfig = resolved.piMetadata
+        ? {
+            ...fromSource,
+            thinkingLevelMap: resolved.piMetadata.thinkingLevelMap,
+            compat: resolved.piMetadata.compat,
+            cost: resolved.piMetadata.cost,
+          }
+        : fromSource;
       const overridden = mergeUserOverrides(filled, existingModels.get(modelId));
       models.push(filled);
       providerResolutions.set(modelId, {
         source: resolved.source,
-        filledFields: FILLABLE_FIELDS.filter((field) => !overridden.includes(field)),
+        filledFields: [
+          ...FILLABLE_FIELDS.filter((field) => !overridden.includes(field)),
+          ...(resolved.piMetadata && !overridden.includes("thinkingLevelMap")
+            ? ["thinkingLevelMap"]
+            : []),
+          ...(resolved.piMetadata && !overridden.includes("compat") ? ["compat"] : []),
+        ],
         overriddenFields: overridden,
       });
     }
@@ -84,6 +103,7 @@ export default async function autoModelConfig(pi: ExtensionAPI): Promise<void> {
 
   for (const registration of registrations) {
     pi.registerProvider(registration.name, registration.config);
+    autofillRegisteredProviders().add(registration.name);
   }
 
   await writeDebugDump(config.debug, piModels, registrations, resolutions, cache);
@@ -129,6 +149,17 @@ function providerConfig(provider: PiProviderEntry, models: ProviderModelConfig[]
     headers: provider.headers,
     models,
   };
+}
+
+const AUTOFILL_REGISTERED_PROVIDERS = Symbol.for(
+  "pi-extensions.autofill-model-metadata.registered-providers",
+);
+
+function autofillRegisteredProviders(): Set<string> {
+  const globalState = globalThis as typeof globalThis & {
+    [AUTOFILL_REGISTERED_PROVIDERS]?: Set<string>;
+  };
+  return (globalState[AUTOFILL_REGISTERED_PROVIDERS] ??= new Set<string>());
 }
 
 function modelEntriesById(provider: PiProviderEntry): Map<string, PiModelEntry | undefined> {
