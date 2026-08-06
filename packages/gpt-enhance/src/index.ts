@@ -2,8 +2,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { convertResponsesMessages } from "@earendil-works/pi-ai/api/openai-responses-shared";
-import type { Context, ModelCost } from "@earendil-works/pi-ai";
+import type { Model, ModelCost } from "@earendil-works/pi-ai";
 import { loadConfig } from "./config.js";
 import { isEligibleGptModelId, resolveCodexModel } from "./metadata.js";
 import {
@@ -151,22 +150,105 @@ function branchMessages(ctx: {
     .flatMap((entry) => (entry.type === "message" && entry.message ? [entry.message] : []));
 }
 
-const OPENAI_TOOL_CALL_PROVIDERS = new Set(["openai", "openai-codex", "opencode"]);
+function sanitizeSurrogates(value: string): string {
+  return value.replace(/[\uD800-\uDFFF]/g, "\uFFFD");
+}
 
 function standaloneCompactionInput(
-  model: Parameters<typeof convertResponsesMessages>[0],
+  model: Model<any>,
   ctx: Parameters<typeof branchMessages>[0] & { getSystemPrompt(): string },
 ): unknown {
   const messages = branchMessages(ctx);
   if (messages.length === 0) {
     throw new Error("No conversation messages are available for server compaction.");
   }
-  const context = {
-    systemPrompt: ctx.getSystemPrompt(),
-    messages,
-    tools: [],
-  } as unknown as Context;
-  return convertResponsesMessages(model, context, OPENAI_TOOL_CALL_PROVIDERS);
+
+  const input: Array<Record<string, unknown>> = [];
+  const systemPrompt = ctx.getSystemPrompt();
+  if (systemPrompt) {
+    const supportsDeveloperRole =
+      !isRecord(model.compat) || model.compat.supportsDeveloperRole !== false;
+    input.push({
+      role: model.reasoning && supportsDeveloperRole ? "developer" : "system",
+      content: sanitizeSurrogates(systemPrompt),
+    });
+  }
+
+  for (const message of messages) {
+    if (!isRecord(message)) continue;
+    if (message.role === "user") {
+      if (typeof message.content === "string") {
+        input.push({
+          role: "user",
+          content: [{ type: "input_text", text: sanitizeSurrogates(message.content) }],
+        });
+      } else if (Array.isArray(message.content)) {
+        const content: Array<Record<string, unknown>> = [];
+        for (const item of message.content) {
+          if (!isRecord(item)) continue;
+          if (item.type === "text" && typeof item.text === "string") {
+            content.push({ type: "input_text", text: sanitizeSurrogates(item.text) });
+          } else if (item.type === "image" && typeof item.data === "string") {
+            content.push({
+              type: "input_image",
+              detail: "auto",
+              image_url: `data:${typeof item.mimeType === "string" ? item.mimeType : "image/png"};base64,${item.data}`,
+            });
+          }
+        }
+        if (content.length > 0) input.push({ role: "user", content });
+      }
+      continue;
+    }
+
+    if (message.role === "assistant" && Array.isArray(message.content)) {
+      for (const block of message.content) {
+        if (!isRecord(block)) continue;
+        if (block.type === "thinking" && typeof block.thinkingSignature === "string") {
+          try {
+            input.push(JSON.parse(block.thinkingSignature) as Record<string, unknown>);
+          } catch {
+            // Ignore malformed provider signatures when rebuilding standalone input.
+          }
+        } else if (block.type === "text" && typeof block.text === "string") {
+          input.push({
+            type: "message",
+            role: "assistant",
+            content: [
+              { type: "output_text", text: sanitizeSurrogates(block.text), annotations: [] },
+            ],
+            status: "completed",
+          });
+        } else if (block.type === "toolCall") {
+          const id = typeof block.id === "string" ? block.id.split("|") : [];
+          if (typeof block.name !== "string") continue;
+          input.push({
+            type: "function_call",
+            call_id: id[0] ?? "pi_tool_call",
+            ...(id[1] ? { id: id[1] } : {}),
+            name: block.name,
+            arguments: JSON.stringify(block.arguments ?? {}),
+          });
+        }
+      }
+      continue;
+    }
+
+    if (message.role === "toolResult" && typeof message.toolCallId === "string") {
+      const callId = message.toolCallId.split("|")[0];
+      const output = Array.isArray(message.content)
+        ? message.content
+            .filter(
+              (item) => isRecord(item) && item.type === "text" && typeof item.text === "string",
+            )
+            .map((item) => item.text)
+            .join("\\n")
+        : String(message.content ?? "");
+      input.push({ type: "function_call_output", call_id: callId, output });
+    }
+  }
+
+  return input;
 }
 
 export default async function gptEnhance(pi: ExtensionAPI): Promise<void> {
