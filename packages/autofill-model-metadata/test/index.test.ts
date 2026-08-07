@@ -83,6 +83,16 @@ describe("autoModelConfig", () => {
       maxTokens: 4096,
       contextWindow: 128000,
     });
+    // No effort reasoning option → all-null map, so Pi only shows [off].
+    expect(registered[0].config.models[0].thinkingLevelMap).toEqual({
+      off: null,
+      minimal: null,
+      low: null,
+      medium: null,
+      high: null,
+      xhigh: null,
+      max: null,
+    });
   });
 
   it("registers Codex metadata without downloading models.dev data", async () => {

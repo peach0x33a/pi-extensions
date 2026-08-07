@@ -242,6 +242,8 @@ Codex 来源来自独立的 `pi-codex-gpt-metadata` 目录包；如果所有映�
 | `cost.cache_read`  | `cost.cacheRead`                  |
 | `cost.cache_write` | `cost.cacheWrite`                 |
 
+models.dev 的 `reasoning_options` 中 `effort` 值会填充 `thinkingLevelMap`：支持的等级映射为同名 Pi 等级，`none` 映射到 `off`，不支持的等级为 `null`（Pi 只显示 `[off]`）。没有 `effort`（仅 `toggle` 或缺失）的模型得到全 `null` map，Pi 不会再用捏造的默认等级列表兜底。
+
 Codex 来源还会填充对应模型的 `thinkingLevelMap`、Responses `compat` 能力和分级价格。
 
 如果 `models.json` 的模型对象明确设置了以下字段，用户值将覆盖 models.dev 的默认值：

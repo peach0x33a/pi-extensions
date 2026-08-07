@@ -1,6 +1,6 @@
 {
   "name": "pi-autofill-model-metadata",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Pi extension: auto-fill model metadata from models.dev for custom providers",
   "keywords": [
     "pi-package",

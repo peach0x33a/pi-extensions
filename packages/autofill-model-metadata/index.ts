@@ -81,9 +81,6 @@ export default async function autoModelConfig(pi: ExtensionAPI): Promise<void> {
         source: resolved.source,
         filledFields: [
           ...FILLABLE_FIELDS.filter((field) => !overridden.includes(field)),
-          ...(resolved.piMetadata && !overridden.includes("thinkingLevelMap")
-            ? ["thinkingLevelMap"]
-            : []),
           ...(resolved.piMetadata && !overridden.includes("compat") ? ["compat"] : []),
         ],
         overriddenFields: overridden,

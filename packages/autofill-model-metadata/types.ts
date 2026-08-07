@@ -19,7 +19,16 @@ export interface ModelsDevModel {
   modalities: { input: string[]; output?: string[] };
   cost?: ModelsDevCost;
   limit: { context: number; input?: number; output: number };
+  /** Reasoning controls accepted by the provider, e.g. effort levels or an on/off toggle. */
+  reasoning_options?: ModelsDevReasoningOption[];
   [field: string]: unknown;
+}
+
+/** A models.dev reasoning option: "toggle" (on/off), "effort" (values → Pi thinking levels), or "budget_tokens". */
+export interface ModelsDevReasoningOption {
+  name: string;
+  values?: Array<string | null>;
+  default?: string | null;
 }
 
 export interface ModelsDevCost {

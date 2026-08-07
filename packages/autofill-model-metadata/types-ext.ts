@@ -1,6 +1,11 @@
 /** Minimal Pi provider types used by this extension. */
 export type ModelInput = "text" | "image";
 
+/** Pi thinking levels; values are provider/model-specific strings, null marks unsupported. */
+export type ThinkingLevelMap = Partial<
+  Record<"off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max", string | null>
+>;
+
 export interface ModelCost {
   input: number;
   output: number;
@@ -21,7 +26,7 @@ export interface ProviderModelConfig {
   api?: unknown;
   baseUrl?: string;
   reasoning: boolean;
-  thinkingLevelMap?: unknown;
+  thinkingLevelMap?: ThinkingLevelMap;
   input: ModelInput[];
   cost: ModelCost;
   contextWindow: number;

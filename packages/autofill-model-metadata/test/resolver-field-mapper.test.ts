@@ -48,6 +48,15 @@ describe("modelFromModelsDev", () => {
       contextWindow: 128000,
       maxTokens: 8192,
       reasoning: true,
+      thinkingLevelMap: {
+        off: null,
+        minimal: null,
+        low: null,
+        medium: null,
+        high: null,
+        xhigh: null,
+        max: null,
+      },
       input: ["text", "image"],
       cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 0.2 },
     });
