@@ -16,7 +16,7 @@ const EFFORT_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"] as co
 export function getEffortThinkingLevelMap(
   reasoningOptions?: ModelsDevReasoningOption[],
 ): ThinkingLevelMap {
-  const effort = reasoningOptions?.find((option) => option.name === "effort");
+  const effort = reasoningOptions?.find((option) => option.type === "effort");
   const values = new Set(
     (effort?.values ?? []).filter(
       (value): value is string =>

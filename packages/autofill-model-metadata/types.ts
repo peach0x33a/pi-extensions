@@ -24,11 +24,13 @@ export interface ModelsDevModel {
   [field: string]: unknown;
 }
 
-/** A models.dev reasoning option: "toggle" (on/off), "effort" (values → Pi thinking levels), or "budget_tokens". */
+/** A models.dev reasoning option: "toggle" (on/off), "effort" (values → Pi thinking levels), or "budget_tokens" (min/max). */
 export interface ModelsDevReasoningOption {
-  name: string;
+  type: string;
   values?: Array<string | null>;
   default?: string | null;
+  min?: number;
+  max?: number;
 }
 
 export interface ModelsDevCost {
