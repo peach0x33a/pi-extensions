@@ -1,7 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import {
+  convertToLlm,
+  sessionEntryToContextMessages,
+  type ExtensionAPI,
+} from "@earendil-works/pi-coding-agent";
 import type { Model, ModelCost } from "@earendil-works/pi-ai";
 import { loadConfig } from "./config.js";
 import { isEligibleGptModelId, resolveCodexModel } from "./metadata.js";
@@ -143,11 +147,15 @@ async function registerResponsesProviders(pi: ExtensionAPI): Promise<void> {
 }
 
 function branchMessages(ctx: {
-  sessionManager: { getBranch(): Array<{ type: string; message?: unknown }> };
+  sessionManager: {
+    buildContextEntries(): Array<Parameters<typeof sessionEntryToContextMessages>[0]>;
+  };
 }): unknown[] {
-  return ctx.sessionManager
-    .getBranch()
-    .flatMap((entry) => (entry.type === "message" && entry.message ? [entry.message] : []));
+  return convertToLlm(
+    ctx.sessionManager.buildContextEntries().flatMap((entry) => {
+      return sessionEntryToContextMessages(entry);
+    }),
+  );
 }
 
 function sanitizeSurrogates(value: string): string {

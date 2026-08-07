@@ -1,6 +1,6 @@
 {
   "name": "pi-gpt-enhance",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Codex-style GPT metadata and OpenAI server-side compaction for Pi",
   "type": "module",
   "license": "MIT",

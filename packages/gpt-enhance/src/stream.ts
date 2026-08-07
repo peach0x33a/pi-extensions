@@ -52,6 +52,15 @@ type ManualCompactionOptionsInput = ManualCompactionOptions | FetchFunction;
 
 const runtimeByModel = new Map<string, RuntimeState>();
 const CONTINUATION_RESET_STATUSES = new Set([400, 404, 409, 422]);
+const TRANSIENT_ASSISTANT_ERROR_PATTERNS = [
+  /\bterminated\b/i,
+  /\boverloaded\b/i,
+  /\b(?:temporarily|service) unavailable\b/i,
+  /\bstream ended without finish_reason\b/i,
+  /\bstream[_ ]read[_ ]error\b/i,
+  /\b(?:502|503|504)\b/i,
+  /\b(?:connection|network|fetch|request).*(?:reset|closed|lost|timeout)\b/i,
+];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -82,9 +91,16 @@ export function isCompressionActive(model: unknown): boolean {
   return compressionCapability(model) === "supported";
 }
 
+function isTransientAssistantError(message: Record<string, unknown>): boolean {
+  const errorMessage = message.errorMessage;
+  if (message.stopReason !== "error" || typeof errorMessage !== "string") return false;
+  return TRANSIENT_ASSISTANT_ERROR_PATTERNS.some((pattern) => pattern.test(errorMessage));
+}
+
 export function recordAssistantResponse(message: unknown, model: unknown): void {
   if (!isEnhanceableModel(model) || !isRecord(message) || message.role !== "assistant") return;
-  if (message.stopReason === "aborted") return;
+  // Preserve the last completed chain across user interrupts and retryable stream failures.
+  if (message.stopReason === "aborted" || isTransientAssistantError(message)) return;
   if (message.stopReason === "error") {
     const state = runtimeState(model);
     state.capability = "unknown";

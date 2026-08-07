@@ -233,7 +233,9 @@ describe("Commands", () => {
       modelRegistry: { getApiKeyAndHeaders: vi.fn(async () => ({ ok: true, apiKey: "test-key" })) },
       ui: { notify },
       sessionManager: {
-        getBranch: () => [{ type: "message", message: { role: "user", content: "hello" } }],
+        buildContextEntries: () => [
+          { type: "message", message: { role: "user", content: "hello" } },
+        ],
       },
       getSystemPrompt: () => "system",
     });
@@ -244,6 +246,68 @@ describe("Commands", () => {
       expect.stringContaining("Pi local compaction was not run."),
       "error",
     );
+  });
+
+  it("uses Pi's effective compacted branch for manual input", async () => {
+    const commands = new Map<string, { handler: (args: string, ctx: any) => Promise<void> }>();
+    await gptEnhance({
+      registerProvider: vi.fn(),
+      registerCommand: vi.fn(
+        (name: string, options: { handler: (args: string, ctx: any) => Promise<void> }) => {
+          commands.set(name, options);
+        },
+      ),
+      on: vi.fn(),
+    } as never);
+    const bodies: Record<string, unknown>[] = [];
+    const fetch = vi.fn(async (_input: unknown, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return new Response(JSON.stringify({ error: { message: "input too large" } }), {
+        status: 400,
+      });
+    }) as typeof globalThis.fetch;
+    vi.stubGlobal("fetch", fetch);
+
+    await commands.get("gpt-enhance")?.handler("compact", {
+      model,
+      isIdle: () => true,
+      modelRegistry: {
+        getApiKeyAndHeaders: vi.fn(async () => ({ ok: true, apiKey: "test-key" })),
+      },
+      ui: { notify: vi.fn() },
+      sessionManager: {
+        getBranch: () => [
+          {
+            type: "message",
+            message: { role: "user", content: "old history that must be omitted" },
+          },
+        ],
+        buildContextEntries: () => [
+          {
+            type: "compaction",
+            id: "compaction-1",
+            parentId: "root",
+            timestamp: 1,
+            summary: "compacted history",
+            firstKeptEntryId: "kept-1",
+            tokensBefore: 262545,
+          },
+          {
+            type: "message",
+            id: "kept-1",
+            parentId: "compaction-1",
+            timestamp: 2,
+            message: { role: "user", content: "kept turn" },
+          },
+        ],
+      },
+      getSystemPrompt: () => "system",
+    });
+
+    const input = JSON.stringify(bodies[0]?.input) ?? "";
+    expect(input).toContain("compacted history");
+    expect(input).toContain("kept turn");
+    expect(input).not.toContain("old history that must be omitted");
   });
 
   it("clears current provider capabilities with update", async () => {
@@ -673,6 +737,70 @@ describe("Responses enhancement", () => {
     });
   });
 
+  it.each([
+    ["terminated", "terminated"],
+    ["overload", "Our servers are currently overloaded. Please try again later."],
+    ["503", 'OpenAI API error (503): {"message":"Service temporarily unavailable"}'],
+  ])(
+    "keeps the last completed response chain after a transient %s error",
+    async (_kind, errorMessage) => {
+      const fetch = vi.fn(
+        async () => new Response("{}", { status: 200 }),
+      ) as typeof globalThis.fetch;
+      streamGptEnhancedResponses(model, context, { apiKey: "test", fetch });
+      const options = mocks.stream.mock.calls.at(-1)?.[2];
+      const initialPayload = await options.onPayload(
+        { model: model.id, input: [{ role: "user", content: "first" }], store: false },
+        model,
+      );
+      await options.fetch("https://example.com/v1/responses", {
+        method: "POST",
+        body: JSON.stringify(initialPayload),
+      });
+      recordAssistantResponse(
+        {
+          role: "assistant",
+          api: model.api,
+          provider: model.provider,
+          model: model.id,
+          responseId: "resp_completed",
+          stopReason: "stop",
+        },
+        model,
+      );
+      recordAssistantResponse(
+        {
+          role: "assistant",
+          api: model.api,
+          provider: model.provider,
+          model: model.id,
+          responseId: "resp_failed",
+          stopReason: "error",
+          errorMessage,
+        },
+        model,
+      );
+
+      expect(compressionCapability(model)).toBe("supported");
+      const resumedPayload = await options.onPayload(
+        {
+          model: model.id,
+          input: [
+            { role: "user", content: "first" },
+            { type: "message", role: "assistant", content: "partial" },
+            { role: "user", content: "." },
+          ],
+          store: false,
+        },
+        model,
+      );
+      expect(resumedPayload).toMatchObject({
+        previous_response_id: "resp_completed",
+        input: [{ role: "user", content: "." }],
+      });
+    },
+  );
+
   it("restores the last completed response instead of an aborted history entry", async () => {
     restoreAssistantResponse(model, [
       {
@@ -747,6 +875,42 @@ describe("Responses enhancement", () => {
     });
     await expect(waitForServerCompaction(model)).resolves.toBe(false);
     expect(consumeServerCompaction(model)).toBe(false);
+  });
+
+  it("preserves a pending server compaction marker after a transient error", async () => {
+    const sse = 'data: {"type":"response.output_item.added","item":{"type":"compaction"}}\n';
+    const fetch = vi.fn(
+      async () =>
+        new Response(sse, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        }),
+    ) as typeof globalThis.fetch;
+    streamGptEnhancedResponses(model, context, { apiKey: "test", fetch });
+    const options = mocks.stream.mock.calls.at(-1)?.[2];
+    const payload = await options.onPayload(
+      { model: model.id, input: [{ role: "user", content: "hello" }], store: false },
+      model,
+    );
+    await options.fetch("https://example.com/v1/responses", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    await expect(waitForServerCompaction(model)).resolves.toBe(true);
+
+    recordAssistantResponse(
+      {
+        role: "assistant",
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        responseId: "resp_failed",
+        stopReason: "error",
+        errorMessage: "terminated",
+      },
+      model,
+    );
+    expect(consumeServerCompaction(model)).toBe(true);
   });
 
   it("notifies the TUI and writes a local marker after server compaction", async () => {
