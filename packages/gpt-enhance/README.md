@@ -26,8 +26,8 @@ pi -e ./packages/gpt-enhance
 正常请求仍使用 Pi 内置的 OpenAI Responses 实现。服务端压缩参数遵循 [OpenAI Compaction 指南](https://developers.openai.com/api/docs/guides/compaction)，扩展只在请求边界增加以下行为：
 
 1. 首次符合条件的请求加入 `store: true` 和 `context_management`，压缩阈值默认为上下文窗口的 90%。
-2. 后端接受请求后，将该 Provider/模型标记为支持服务端压缩；若此前未确认 `previous_response_id` 能力，后续先使用增量上下文，代理明确拒绝后缓存不支持并改用完整 `input`，避免每轮重复失败请求。
-3. 只有能力探测成功后，扩展才会取消 Pi 的本地对话压缩。
+2. 后端接受请求后，将该 Provider/模型标记为支持服务端压缩；若此前未确认 `previous_response_id` 能力，后续先使用增量上下文。代理明确拒绝该参数时，当前请求改用 Pi 原始 payload，缓存不支持，并停用该 Provider/模型的自动服务端压缩；否则完整本地历史会在每轮请求中重复触发同一次压缩。
+3. 只有服务端压缩和响应链 continuation 均可用时，扩展才会取消 Pi 的本地对话压缩；已缓存 `previous_response_id: unsupported` 的 Provider 会直接使用 Pi 原生请求与本地压缩。
 4. 当服务端实际返回 `compaction`/`compaction_summary` 时，扩展会针对该 compaction item 只显示一次 TUI warning，并在下一次 Pi 压缩生命周期写入一个服务端压缩标记，避免 Pi 反复以旧 token 计数触发压缩。
 5. 若后端拒绝增强请求或发生可恢复的网络失败，扩展会在同一次调用中使用原始无压缩 payload 重试；重试成功后恢复 Pi 本地压缩。
 6. 切换模型、会话、分支或退出时清理响应链状态，避免跨 Provider 污染；用户中断响应或遇到 `terminated`、过载、502/503/504 等可重试错误时保留最近一个已完成的 Responses 链，恢复会话时跳过 `error`/`aborted` 响应，避免恢复后把旧会话全文重复发送。
@@ -46,7 +46,7 @@ pi -e ./packages/gpt-enhance
 - `supported`：服务端增强请求成功；Pi 本地压缩会被取消。
 - `unsupported`：Provider 拒绝增强能力；Pi 本地压缩会运行。
 
-`/gpt-enhance compact` 仅在会话空闲且当前模型合格时，直接向该 Provider 发送 `POST /responses/compact`。已有 Responses `responseId` 且能力未知或已确认支持时，先使用 `previous_response_id`；Provider 明确拒绝该参数时，命令会立即以 Pi 当前有效会话 `input` 重试，并缓存此 Provider 的结果。有效会话会应用最近的 Pi compaction 边界，只包含 compaction summary 与保留消息，不会重新发送已压缩的旧历史。已缓存为不支持时，后续手动压缩直接发送该有效 `input`，不会再发送已知会失败的参数。成功后将返回的 compaction response ID 用作后续请求的 `previous_response_id`，不会生成 Pi 的本地 `[compaction]` 会话条目。
+`/gpt-enhance compact` 仅在会话空闲且当前模型合格时，直接向该 Provider 发送 `POST /responses/compact`。已有 Responses `responseId` 且能力未知或已确认支持时，先使用 `previous_response_id`；Provider 明确拒绝该参数时，命令会立即以 Pi 当前有效会话 `input` 重试，并缓存此 Provider 的结果。有效会话会应用最近的 Pi compaction 边界，只包含 compaction summary 与保留消息，不会重新发送已压缩的旧历史。已缓存为不支持时，后续手动压缩直接发送该有效 `input`，不会再发送已知会失败的参数。成功返回的 compaction response ID 只会在 Provider 支持 `previous_response_id` 时用于后续自动请求；若普通请求明确拒绝 continuation，扩展会恢复 Pi 本地压缩。手动命令本身不会生成 Pi 的本地 `[compaction]` 会话条目。
 
 `/gpt-enhance update` 会清除当前 `provider + api + model + baseUrl` 的能力缓存，使下一次 Responses 或手动 compact 请求重新探测。它不发送额外请求，因此不会产生模型调用或意外压缩会话。
 

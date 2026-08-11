@@ -1115,7 +1115,7 @@ describe("Responses enhancement", () => {
     expect(compressionCapability(model)).toBe("supported");
   });
 
-  it("caches an explicitly unsupported previous_response_id for normal streams", async () => {
+  it("disables server compaction when previous_response_id is unsupported", async () => {
     const probeFetch = vi.fn(
       async () => new Response("{}", { status: 200 }),
     ) as typeof globalThis.fetch;
@@ -1176,48 +1176,24 @@ describe("Responses enhancement", () => {
       previous_response_id: "resp_before_unsupported",
       input: [{ role: "user", content: "next" }],
     });
-    expect(bodies[1]).toMatchObject({ input: fullInput, store: true });
-    expect(bodies[1]).not.toHaveProperty("previous_response_id");
+    expect(bodies[1]).toEqual({ model: model.id, input: fullInput, store: false });
+    expect(compressionCapability(model)).toBe("unsupported");
     await expect(cachedPreviousResponseIdCapability(model)).resolves.toBe("unsupported");
 
     resetRuntimeState();
+    const enhancedCalls = mocks.stream.mock.calls.length;
+    const genericCalls = mocks.genericStream.mock.calls.length;
     const restartFetch = vi.fn(
       async () => new Response("{}", { status: 200 }),
     ) as typeof globalThis.fetch;
     streamGptEnhancedResponses(model, context, { apiKey: "test", fetch: restartFetch });
-    const restartOptions = mocks.stream.mock.calls.at(-1)?.[2];
-    const restartPayload = await restartOptions.onPayload(
-      { model: model.id, input: fullInput, store: false },
-      model,
-    );
-    await restartOptions.fetch("https://example.com/v1/responses", {
-      method: "POST",
-      body: JSON.stringify(restartPayload),
+
+    expect(mocks.stream).toHaveBeenCalledTimes(enhancedCalls);
+    expect(mocks.genericStream).toHaveBeenCalledTimes(genericCalls + 1);
+    expect(mocks.genericStream).toHaveBeenLastCalledWith(model, context, {
+      apiKey: "test",
+      fetch: restartFetch,
     });
-    recordAssistantResponse(
-      {
-        role: "assistant",
-        provider: model.provider,
-        api: model.api,
-        model: model.id,
-        responseId: "resp_after_restart",
-        stopReason: "stop",
-      },
-      model,
-    );
-    const cachedContinuationPayload = await restartOptions.onPayload(
-      {
-        model: model.id,
-        input: [
-          ...fullInput,
-          { type: "message", role: "assistant", content: "answer" },
-          { role: "user", content: "next" },
-        ],
-        store: false,
-      },
-      model,
-    );
-    expect(cachedContinuationPayload).not.toHaveProperty("previous_response_id");
   });
 
   it("keeps response IDs isolated by base URL", async () => {

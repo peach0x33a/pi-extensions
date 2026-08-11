@@ -178,6 +178,15 @@ function serverCompactionSignature(value: unknown): string | undefined {
   return `${item.type}:${JSON.stringify(item)}`;
 }
 
+function disableServerCompression(state: RuntimeState): void {
+  state.capability = "unsupported";
+  delete state.responseId;
+  delete state.serverCompactionPending;
+  delete state.serverCompactionNotificationPending;
+  delete state.serverCompactionSignature;
+  delete state.compactionInspection;
+}
+
 function markServerCompaction(state: RuntimeState, value: unknown): boolean {
   const signature = serverCompactionSignature(value);
   if (!signature || state.serverCompactionSignature === signature) return false;
@@ -454,9 +463,8 @@ function createFallbackFetch(params: {
       if (!original) throw error;
       const fallback = await fetchImpl(input, { ...init, body: JSON.stringify(original) });
       if (fallback.ok) {
-        params.state.capability = "unsupported";
+        disableServerCompression(params.state);
         void recordResponsesCapability(params.model, "unsupported");
-        delete params.state.responseId;
       }
       return fallback;
     }
@@ -489,9 +497,15 @@ function createFallbackFetch(params: {
       enhancedBody.previous_response_id !== undefined &&
       CONTINUATION_RESET_STATUSES.has(first.status)
     ) {
+      if (previousResponseIdUnsupported) {
+        // A stateless full-history request would compact the same transcript every turn.
+        disableServerCompression(params.state);
+        return fetchImpl(input, { ...init, body: JSON.stringify(original) });
+      }
+
       const withoutContinuation = compressionPayload(original, params.model, {
         capability: "unknown",
-        previousResponseIdCapability: previousResponseIdUnsupported ? "unsupported" : "unknown",
+        previousResponseIdCapability: "unknown",
       });
       const continued = await fetchImpl(input, {
         ...init,
@@ -508,9 +522,8 @@ function createFallbackFetch(params: {
 
     const fallback = await fetchImpl(input, { ...init, body: JSON.stringify(original) });
     if (fallback.ok) {
-      params.state.capability = "unsupported";
+      disableServerCompression(params.state);
       void recordResponsesCapability(params.model, "unsupported");
-      delete params.state.responseId;
     }
     return fallback;
   };
@@ -528,6 +541,10 @@ export const streamGptEnhancedResponses: StreamFunction = (model, context, optio
   const state = runtimeState(typedModel);
   if (state.previousResponseIdCapability === undefined) {
     state.previousResponseIdCapability = cachedPreviousResponseIdCapabilitySync(typedModel);
+  }
+  if (state.previousResponseIdCapability === "unsupported") {
+    disableServerCompression(state);
+    return streamSimpleByApi(model, context, typedOptions);
   }
   if (
     state.capability === "unknown" &&
