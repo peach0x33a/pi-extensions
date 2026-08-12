@@ -1,120 +1,160 @@
 import { describe, expect, it } from "vitest";
-import { FILLABLE_FIELDS, getEffortThinkingLevelMap, modelFromModelsDev } from "../field-mapper";
-import { model } from "./fixtures";
+import { mapResolvedModel } from "../field-mapper";
+import type { PiModelEntry, ResolvedSource } from "../types";
 
-const ALL_NULL = {
-  off: null,
-  minimal: null,
-  low: null,
-  medium: null,
-  high: null,
-  xhigh: null,
-  max: null,
-};
+function resolvedSource(): ResolvedSource {
+  return {
+    metadata: {
+      name: "Source Name",
+      contextWindow: 128000,
+      maxTokens: 8192,
+      reasoning: true,
+      input: ["text", "image"],
+      cost: {
+        input: 1,
+        output: 2,
+        cacheRead: 0.1,
+        cacheWrite: 0.2,
+        tiers: [{ input: 10, output: 20, cacheRead: 1, cacheWrite: 2, inputTokensAbove: 100000 }],
+      },
+      thinkingLevelMap: { off: null, low: "low", high: "high" },
+      compat: { supportsStrictMode: true, nested: { enabled: true } },
+    },
+    provenance: {
+      source: "codex/source-model",
+      catalog: "codex",
+      providerId: "codex",
+      requestedModelId: "source-model",
+      resolvedModelId: "source-model",
+    },
+  };
+}
 
-describe("getEffortThinkingLevelMap", () => {
-  it("maps supported effort values to same-named Pi levels", () => {
-    expect(
-      getEffortThinkingLevelMap([{ type: "effort", values: ["low", "medium", "high"] }]),
-    ).toEqual({
-      off: null,
-      minimal: null,
-      low: "low",
-      medium: "medium",
-      high: "high",
-      xhigh: null,
-      max: null,
+describe("mapResolvedModel", () => {
+  it("constructs the complete model and preserves provenance", () => {
+    const result = mapResolvedModel("local-id", resolvedSource(), undefined);
+    expect(result.model).toMatchObject({
+      id: "local-id",
+      name: "Source Name",
+      contextWindow: 128000,
+      maxTokens: 8192,
+      reasoning: true,
+      input: ["text", "image"],
+      cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 0.2 },
+      thinkingLevelMap: { low: "low", high: "high" },
+      compat: { supportsStrictMode: true },
     });
+    expect(result.provenance.source).toBe("codex/source-model");
+    expect(result.filledFields).toEqual([
+      "name",
+      "contextWindow",
+      "maxTokens",
+      "reasoning",
+      "input",
+      "cost",
+      "thinkingLevelMap",
+      "compat",
+    ]);
+    expect(result.overriddenFields).toEqual([]);
   });
 
-  it("maps a none effort value to the off level", () => {
-    expect(getEffortThinkingLevelMap([{ type: "effort", values: ["none", "high"] }])).toEqual({
-      off: "none",
-      minimal: null,
-      low: null,
-      medium: null,
-      high: "high",
-      xhigh: null,
-      max: null,
+  it("applies every scalar/model override with undefined-only checks", () => {
+    const explicit: PiModelEntry = {
+      id: "local-id",
+      name: "",
+      contextWindow: 0,
+      maxTokens: 0,
+      reasoning: false,
+      input: [],
+      api: "",
+      baseUrl: "",
+      headers: {},
+      compat: false,
+      thinkingLevelMap: {},
+    };
+    const result = mapResolvedModel("local-id", resolvedSource(), explicit);
+    expect(result.model).toMatchObject({
+      name: "",
+      contextWindow: 0,
+      maxTokens: 0,
+      reasoning: false,
+      input: [],
+      api: "",
+      baseUrl: "",
+      headers: {},
+      compat: false,
+      thinkingLevelMap: {},
     });
+    expect(result.overriddenFields).toEqual([
+      "name",
+      "contextWindow",
+      "maxTokens",
+      "reasoning",
+      "input",
+      "api",
+      "baseUrl",
+      "headers",
+      "compat",
+      "thinkingLevelMap",
+    ]);
   });
 
-  it("ignores default and null values in the effort list", () => {
-    expect(
-      getEffortThinkingLevelMap([{ type: "effort", values: ["default", null, "medium"] }]),
-    ).toEqual({
-      off: null,
-      minimal: null,
-      low: null,
-      medium: "medium",
-      high: null,
-      xhigh: null,
-      max: null,
+  it("merges partial cost per property, preserves zero, and retains source tiers", () => {
+    const result = mapResolvedModel("local-id", resolvedSource(), {
+      id: "local-id",
+      cost: { input: 0, cacheWrite: 0 },
     });
-  });
-
-  it("maps the real models.dev deepseek-v4-flash shape (toggle + effort low/high/max)", () => {
-    expect(
-      getEffortThinkingLevelMap([
-        { type: "toggle" },
-        { type: "effort", values: ["low", "high", "max"] },
-      ]),
-    ).toEqual({
-      off: null,
-      minimal: null,
-      low: "low",
-      medium: null,
-      high: "high",
-      xhigh: null,
-      max: "max",
+    expect(result.model.cost).toEqual({
+      input: 0,
+      output: 2,
+      cacheRead: 0.1,
+      cacheWrite: 0,
+      tiers: [{ input: 10, output: 20, cacheRead: 1, cacheWrite: 2, inputTokensAbove: 100000 }],
     });
+    expect(result.filledFields).not.toContain("cost");
+    expect(result.overriddenFields).toContain("cost");
   });
 
-  it("returns an all-null map when effort is absent or toggle-only", () => {
-    expect(getEffortThinkingLevelMap([{ type: "toggle", values: ["on", "off"] }])).toEqual(
-      ALL_NULL,
-    );
-    expect(getEffortThinkingLevelMap(undefined)).toEqual(ALL_NULL);
-    expect(getEffortThinkingLevelMap([])).toEqual(ALL_NULL);
-    expect(getEffortThinkingLevelMap([{ type: "budget_tokens", values: ["high"] }])).toEqual(
-      ALL_NULL,
-    );
-  });
-});
-
-describe("modelFromModelsDev", () => {
-  it("derives thinkingLevelMap from effort reasoning options", () => {
-    const result = modelFromModelsDev(
-      "deepseek-v4-flash",
-      model({
-        reasoning_options: [
-          { type: "effort", values: ["none", "low", "medium", "high"] },
-          { type: "toggle", values: ["on", "off"] },
-        ],
-      }),
-    );
-    expect(result.thinkingLevelMap).toEqual({
-      off: "none",
-      minimal: null,
-      low: "low",
-      medium: "medium",
-      high: "high",
-      xhigh: null,
-      max: null,
+  it("lets explicit cost tiers, compat, and thinking maps replace source values", () => {
+    const explicitTier = {
+      input: 30,
+      output: 40,
+      cacheRead: 3,
+      cacheWrite: 4,
+      inputTokensAbove: 200000,
+    };
+    const result = mapResolvedModel("local-id", resolvedSource(), {
+      id: "local-id",
+      cost: { tiers: [explicitTier] },
+      compat: { supportsStrictMode: false },
+      thinkingLevelMap: { off: "none", low: null },
     });
+    expect(result.model.cost.tiers).toEqual([explicitTier]);
+    expect(result.model.compat).toEqual({ supportsStrictMode: false });
+    expect(result.model.thinkingLevelMap).toEqual({ off: "none", low: null });
   });
 
-  it("emits an all-null map for models without effort options", () => {
-    const result = modelFromModelsDev(
-      "deepseek-v4-flash",
-      model({ reasoning_options: [{ type: "toggle", values: ["on", "off"] }] }),
-    );
-    expect(result.thinkingLevelMap).toEqual(ALL_NULL);
-  });
-});
+  it("does not mutate or retain mutable references to source or explicit inputs", () => {
+    const source = resolvedSource();
+    const explicit: PiModelEntry = {
+      id: "local-id",
+      input: ["text"],
+      cost: { input: 0 },
+      headers: { authorization: "secret" },
+      compat: { nested: { explicit: true } },
+      thinkingLevelMap: { high: "max" },
+    };
+    const sourceBefore = structuredClone(source);
+    const explicitBefore = structuredClone(explicit);
+    const result = mapResolvedModel("local-id", source, explicit);
 
-describe("FILLABLE_FIELDS", () => {
-  it("includes thinkingLevelMap so it is tracked and filtered automatically", () => {
-    expect(FILLABLE_FIELDS).toContain("thinkingLevelMap");
+    result.model.input.push("image");
+    result.model.cost.tiers![0].input = 999;
+    result.model.headers!.authorization = "changed";
+    (result.model.compat as { nested: { explicit: boolean } }).nested.explicit = false;
+    result.model.thinkingLevelMap!.high = null;
+
+    expect(source).toEqual(sourceBefore);
+    expect(explicit).toEqual(explicitBefore);
   });
 });

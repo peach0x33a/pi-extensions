@@ -21,6 +21,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./metadata": "./src/metadata.ts",
+    "./lifecycle": "./src/lifecycle.ts",
+    "./manual-compaction": "./src/manual-compaction.ts",
     "./stream": "./src/stream.ts"
   },
   "repository": {

@@ -1,6 +1,6 @@
 # pi-autofill-model-metadata
 
-一个 [Pi](https://github.com/badlogic/pi-mono) 扩展：根据用户提供的**显式映射**，从 [models.dev](https://models.dev) 获取自定义模型的元数据，并在 Pi 启动时通过 `pi.registerProvider()` 补全 Provider 配置。
+一个 [Pi](https://github.com/badlogic/pi-mono) 扩展：根据用户提供的**显式映射**，从 [models.dev](https://models.dev) 或独立的 Codex 规范目录取得自定义模型元数据，并在 Pi 启动时通过 `pi.registerProvider()` 补全 Provider 配置。
 
 适用于使用第三方网关、自建代理或 OpenAI/Anthropic 兼容接口的场景。只需在 Pi 的 `models.json` 中声明连接信息和模型 ID，再在 `auto-models.jsonc` 中明确指定每个模型应采用哪一条 models.dev 元数据。
 
@@ -22,13 +22,12 @@
 Pi 加载扩展时，本扩展会：
 
 1. 读取 `~/.pi/agent/models.json`，取得 Provider 的地址、API 类型、凭据、Headers 和模型列表。
-2. 读取 `~/.pi/agent/auto-models.jsonc`，取得每个 Pi 模型对应的 models.dev 来源。
+2. 读取 `~/.pi/agent/auto-models.jsonc`，取得每个 Pi 模型对应的显式元数据来源。
 3. 检查映射是否完整、是否包含多余模型，以及配置字段类型是否正确。
-4. 从本地缓存或 `https://models.dev/api.json` 取得模型目录。
-5. 仅解析显式选中的 models.dev 模型，并校验其必要字段。
-6. 将 models.dev 元数据转换为 Pi 的模型配置格式。
-7. 合并 `models.json` 中用户明确设置的覆盖值。
-8. 通过 `pi.registerProvider()` 在内存中注册或覆盖 Provider。
+4. 按来源静态分派到 models.dev 或 Codex 适配器；仅在首次遇到 models.dev 来源时读取缓存或请求 API。
+5. 仅解析显式选中的来源模型，校验 models.dev 必要字段，并统一为来源无关的元数据与溯源记录。
+6. 由字段映射器一次性构造完整 Pi 模型配置，并合并 `models.json` 中用户明确设置的覆盖值。
+7. 所有来源均成功解析后，通过 `pi.registerProvider()` 在内存中原子注册或覆盖 Provider。
 
 ```text
 ~/.pi/agent/models.json
@@ -36,13 +35,13 @@ Pi 加载扩展时，本扩展会：
           ├── Provider 地址、API、凭据、模型 ID
           │
           ▼
-~/.pi/agent/auto-models.jsonc ──► 显式 models.dev 来源
+~/.pi/agent/auto-models.jsonc ──► 显式元数据来源
+          │
+          ├── models.dev 适配器 ──► API / 本地缓存（按需一次）
+          └── Codex 适配器 ───────► 独立规范目录
           │
           ▼
-models.dev API / 本地缓存
-          │
-          ▼
-字段转换 + 用户覆盖
+来源无关规范化 + 字段转换 + 用户覆盖
           │
           ▼
 pi.registerProvider()（仅当前运行时）
@@ -53,7 +52,7 @@ pi.registerProvider()（仅当前运行时）
 - 已安装 Pi。
 - Node.js 具备原生 `fetch` 支持；建议使用当前 Node.js LTS。
 - 已在 `~/.pi/agent/models.json` 中配置自定义 Provider。
-- 可以访问 models.dev，或者本地已有有效缓存。
+- 使用 models.dev 来源时，可以访问 models.dev，或者本地已有有效缓存。
 
 > [!IMPORTANT]
 > Pi 扩展以当前用户权限运行。安装任何第三方扩展前都应检查其源码。
@@ -207,7 +206,7 @@ models.dev 来源可以在 <https://models.dev> 或 <https://models.dev/api.json
 }
 ```
 
-Codex 来源来自独立的 `pi-codex-gpt-metadata` 目录包；如果所有映射都以 `codex/` 开头，初始化时不会下载 models.dev 数据。`pi-autofill-model-metadata` 不依赖 `pi-gpt-enhance`，单独安装时 models.dev 和 Codex 元数据填充均可使用。
+Codex 来源来自独立的 `pi-codex-gpt-metadata` 规范目录包。该包只维护纯数据目录，不注册 Pi Provider；本扩展的 Codex 适配器负责克隆并规范化目录值。如果所有映射都以 `codex/` 开头，初始化时不会取得或下载 models.dev 数据。`pi-autofill-model-metadata` 不依赖 `pi-gpt-enhance`，单独安装时 models.dev 和 Codex 元数据填充均可使用。
 
 如需 OpenAI Responses 服务端压缩，可另外安装 [`pi-gpt-enhance`](../gpt-enhance)。两个扩展分别注册模型元数据和请求流，Pi 会合并 Provider 配置，安装及加载顺序不影响最终结果。
 
@@ -473,18 +472,20 @@ bun run check
 
 项目模块：
 
-| 文件              | 职责                                     |
-| ----------------- | ---------------------------------------- |
-| `index.ts`        | 扩展入口、映射覆盖检查、Provider 注册    |
-| `config.ts`       | 读取并验证 Pi 配置和映射配置             |
-| `cache.ts`        | models.dev 下载、校验、缓存与回退        |
-| `resolver.ts`     | 在指定 Provider 内解析显式模型来源       |
-| `field-mapper.ts` | models.dev 字段转换为 Pi 模型字段        |
-| `debug.ts`        | 生成脱敏调试快照                         |
-| `types.ts`        | models.dev、配置和 Pi 输入数据类型       |
-| `types-ext.ts`    | 本扩展使用的最小 Pi Provider 类型        |
-| `util.ts`         | 共享工具（路径展开、日志前缀、类型判定） |
-| `test/`           | 单元和集成测试                           |
+| 文件                    | 职责                                               |
+| ----------------------- | -------------------------------------------------- |
+| `index.ts`              | 扩展入口、映射覆盖检查、原子 Provider 注册         |
+| `config.ts`             | 读取并验证 Pi 配置和映射配置                       |
+| `cache.ts`              | models.dev 下载、校验、缓存与回退                  |
+| `resolver.ts`           | 解析来源、静态分派，并延迟/复用 models.dev 获取    |
+| `models-dev-adapter.ts` | models.dev 选择、校验、推理选项解释和规范化        |
+| `codex-adapter.ts`      | 克隆并规范化独立包中的 Codex 规范目录值            |
+| `field-mapper.ts`       | 完整 Pi 模型构造、用户覆盖、字段溯源与不可变性边界 |
+| `debug.ts`              | 生成脱敏调试快照                                   |
+| `types.ts`              | 来源无关契约、models.dev、配置和 Pi 输入数据类型   |
+| `types-ext.ts`          | 本扩展使用的最小 Pi Provider 类型                  |
+| `util.ts`               | 共享工具（路径展开、日志前缀、类型判定）           |
+| `test/`                 | 单元和集成测试                                     |
 
 ## 设计原则
 

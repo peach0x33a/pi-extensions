@@ -1,4 +1,4 @@
-import type { ModelCost, ProviderModelConfig } from "./types-ext";
+import type { ModelCost, ModelInput, ProviderModelConfig, ThinkingLevelMap } from "./types-ext";
 
 // models.dev API types
 export interface ModelsDevData {
@@ -69,6 +69,38 @@ export interface PiModelEntry extends Partial<Omit<ProviderModelConfig, "id" | "
   id: string;
   cost?: Partial<ModelCost>;
   [field: string]: unknown;
+}
+
+export interface NormalizedSourceMetadata {
+  name: string;
+  contextWindow: number;
+  maxTokens: number;
+  reasoning: boolean;
+  input: ModelInput[];
+  cost: ModelCost;
+  thinkingLevelMap: ThinkingLevelMap;
+  compat?: unknown;
+}
+
+export interface SourceProvenance {
+  /** Exact configured source string. */
+  source: string;
+  catalog: "models.dev" | "codex";
+  providerId: string;
+  requestedModelId: string;
+  resolvedModelId: string;
+}
+
+export interface ResolvedSource {
+  metadata: NormalizedSourceMetadata;
+  provenance: SourceProvenance;
+}
+
+export interface MappedModelResult {
+  model: ProviderModelConfig;
+  provenance: SourceProvenance;
+  filledFields: string[];
+  overriddenFields: string[];
 }
 
 export interface ModelResolutionResult {

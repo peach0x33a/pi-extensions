@@ -1,28 +1,13 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import {
-  convertToLlm,
-  sessionEntryToContextMessages,
-  type ExtensionAPI,
-} from "@earendil-works/pi-coding-agent";
-import type { Model, ModelCost } from "@earendil-works/pi-ai";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ModelCost } from "@earendil-works/pi-ai";
 import { loadConfig } from "./config.js";
+import { compactionLifecycle } from "./lifecycle.js";
+import { effectiveBranchMessages, manualCompaction } from "./manual-compaction.js";
 import { isEligibleGptModelId, resolveCodexModel } from "./metadata.js";
-import {
-  clearContinuationState,
-  compactResponseChain,
-  compressionCapability,
-  consumeServerCompaction,
-  isCompressionActive,
-  isEnhanceableModel,
-  recordAssistantResponse,
-  resetRuntimeState,
-  refreshCachedCapabilities,
-  restoreAssistantResponse,
-  streamGptEnhancedResponses,
-  waitForServerCompaction,
-} from "./stream.js";
+import { streamGptEnhancedResponses } from "./stream.js";
 
 const AUTOFILL_REGISTERED_PROVIDERS = Symbol.for(
   "pi-extensions.autofill-model-metadata.registered-providers",
@@ -146,119 +131,6 @@ async function registerResponsesProviders(pi: ExtensionAPI): Promise<void> {
   }
 }
 
-function branchMessages(ctx: {
-  sessionManager: {
-    buildContextEntries(): Array<Parameters<typeof sessionEntryToContextMessages>[0]>;
-  };
-}): unknown[] {
-  return convertToLlm(
-    ctx.sessionManager.buildContextEntries().flatMap((entry) => {
-      return sessionEntryToContextMessages(entry);
-    }),
-  );
-}
-
-function sanitizeSurrogates(value: string): string {
-  return value.replace(/[\uD800-\uDFFF]/g, "\uFFFD");
-}
-
-function standaloneCompactionInput(
-  model: Model<any>,
-  ctx: Parameters<typeof branchMessages>[0] & { getSystemPrompt(): string },
-): unknown {
-  const messages = branchMessages(ctx);
-  if (messages.length === 0) {
-    throw new Error("No conversation messages are available for server compaction.");
-  }
-
-  const input: Array<Record<string, unknown>> = [];
-  const systemPrompt = ctx.getSystemPrompt();
-  if (systemPrompt) {
-    const supportsDeveloperRole =
-      !isRecord(model.compat) || model.compat.supportsDeveloperRole !== false;
-    input.push({
-      role: model.reasoning && supportsDeveloperRole ? "developer" : "system",
-      content: sanitizeSurrogates(systemPrompt),
-    });
-  }
-
-  for (const message of messages) {
-    if (!isRecord(message)) continue;
-    if (message.role === "user") {
-      if (typeof message.content === "string") {
-        input.push({
-          role: "user",
-          content: [{ type: "input_text", text: sanitizeSurrogates(message.content) }],
-        });
-      } else if (Array.isArray(message.content)) {
-        const content: Array<Record<string, unknown>> = [];
-        for (const item of message.content) {
-          if (!isRecord(item)) continue;
-          if (item.type === "text" && typeof item.text === "string") {
-            content.push({ type: "input_text", text: sanitizeSurrogates(item.text) });
-          } else if (item.type === "image" && typeof item.data === "string") {
-            content.push({
-              type: "input_image",
-              detail: "auto",
-              image_url: `data:${typeof item.mimeType === "string" ? item.mimeType : "image/png"};base64,${item.data}`,
-            });
-          }
-        }
-        if (content.length > 0) input.push({ role: "user", content });
-      }
-      continue;
-    }
-
-    if (message.role === "assistant" && Array.isArray(message.content)) {
-      for (const block of message.content) {
-        if (!isRecord(block)) continue;
-        if (block.type === "thinking" && typeof block.thinkingSignature === "string") {
-          try {
-            input.push(JSON.parse(block.thinkingSignature) as Record<string, unknown>);
-          } catch {
-            // Ignore malformed provider signatures when rebuilding standalone input.
-          }
-        } else if (block.type === "text" && typeof block.text === "string") {
-          input.push({
-            type: "message",
-            role: "assistant",
-            content: [
-              { type: "output_text", text: sanitizeSurrogates(block.text), annotations: [] },
-            ],
-            status: "completed",
-          });
-        } else if (block.type === "toolCall") {
-          const id = typeof block.id === "string" ? block.id.split("|") : [];
-          if (typeof block.name !== "string") continue;
-          input.push({
-            type: "function_call",
-            call_id: id[0] ?? "pi_tool_call",
-            ...(id[1] ? { id: id[1] } : {}),
-            name: block.name,
-            arguments: JSON.stringify(block.arguments ?? {}),
-          });
-        }
-      }
-      continue;
-    }
-
-    if (message.role === "toolResult" && typeof message.toolCallId === "string") {
-      const callId = message.toolCallId.split("|")[0];
-      const output = Array.isArray(message.content)
-        ? message.content
-            .filter(
-              (item) => isRecord(item) && item.type === "text" && typeof item.text === "string",
-            )
-            .map((item) => item.text)
-            .join("\\n")
-        : String(message.content ?? "");
-      input.push({ type: "function_call_output", call_id: callId, output });
-    }
-  }
-
-  return input;
-}
-
 export default async function gptEnhance(pi: ExtensionAPI): Promise<void> {
   const config = loadConfig();
   if (!config.enabled) return;
@@ -266,35 +138,35 @@ export default async function gptEnhance(pi: ExtensionAPI): Promise<void> {
   await registerResponsesProviders(pi);
 
   pi.on("session_start", (_event, ctx) => {
-    clearContinuationState();
-    restoreAssistantResponse(ctx.model, branchMessages(ctx));
+    compactionLifecycle.restoreContext(ctx.model, effectiveBranchMessages(ctx));
   });
 
   pi.on("model_select", (event, ctx) => {
-    clearContinuationState();
-    restoreAssistantResponse(event.model, branchMessages(ctx));
+    compactionLifecycle.restoreContext(event.model, effectiveBranchMessages(ctx));
   });
 
   pi.on("message_end", async (event, ctx) => {
-    const serverCompacted = await waitForServerCompaction(ctx.model);
-    recordAssistantResponse(event.message, ctx.model);
-    if (serverCompacted && config.notify && ctx.hasUI && isEnhanceableModel(ctx.model)) {
+    const outcome = await compactionLifecycle.finishMessage(event.message, ctx.model);
+    if (outcome.kind === "server-compacted" && config.notify && ctx.hasUI) {
       ctx.ui.notify(
-        `OpenAI server compaction completed for ${ctx.model.provider}/${ctx.model.id}.`,
+        `OpenAI server compaction completed for ${outcome.provider}/${outcome.modelId}.`,
         "warning",
       );
     }
   });
 
-  pi.on("session_before_switch", () => clearContinuationState());
-  pi.on("session_before_fork", () => clearContinuationState());
-  pi.on("session_before_tree", () => clearContinuationState());
-  pi.on("session_shutdown", () => resetRuntimeState());
+  pi.on("session_before_switch", () => compactionLifecycle.clearContext());
+  pi.on("session_before_fork", () => compactionLifecycle.clearContext());
+  pi.on("session_before_tree", () => compactionLifecycle.clearContext());
+  pi.on("session_shutdown", () => compactionLifecycle.reset());
 
-  let notified = false;
   pi.on("session_before_compact", (event, ctx) => {
-    if (!isEnhanceableModel(ctx.model) || !isCompressionActive(ctx.model)) return undefined;
-    if (consumeServerCompaction(ctx.model)) {
+    const outcome = compactionLifecycle.beforeLocalCompaction(
+      ctx.model,
+      config.notify && ctx.hasUI,
+    );
+    if (outcome.kind === "pass-through") return undefined;
+    if (outcome.kind === "write-server-marker") {
       return {
         compaction: {
           summary:
@@ -305,10 +177,9 @@ export default async function gptEnhance(pi: ExtensionAPI): Promise<void> {
         },
       };
     }
-    if (config.notify && ctx.hasUI && !notified) {
-      notified = true;
+    if (outcome.notifyActive) {
       ctx.ui.notify(
-        `OpenAI server compaction is active for ${ctx.model.provider}/${ctx.model.id}; Pi compaction was skipped.`,
+        `OpenAI server compaction is active for ${outcome.provider}/${outcome.modelId}; Pi compaction was skipped.`,
         "info",
       );
     }
@@ -321,12 +192,12 @@ export default async function gptEnhance(pi: ExtensionAPI): Promise<void> {
     handler: async (args, ctx) => {
       const subcommand = args.trim() || "status";
       const model = ctx.model;
-      if (!isEnhanceableModel(model)) {
+      if (!compactionLifecycle.isEligible(model)) {
         ctx.ui.notify("Current model is not an eligible OpenAI Responses GPT model.", "info");
         return;
       }
       if (subcommand === "status") {
-        const capability = compressionCapability(model);
+        const capability = compactionLifecycle.capability(model);
         ctx.ui.notify(
           `gpt-enhance: metadata enabled; server compaction ${capability}.`,
           capability === "unsupported" ? "warning" : "info",
@@ -334,7 +205,7 @@ export default async function gptEnhance(pi: ExtensionAPI): Promise<void> {
         return;
       }
       if (subcommand === "update") {
-        await refreshCachedCapabilities(model);
+        await compactionLifecycle.refreshCapabilities(model);
         ctx.ui.notify(
           `gpt-enhance: capability cache cleared for ${model.provider}/${model.id}; the next request will probe it again.`,
           "info",
@@ -356,9 +227,7 @@ export default async function gptEnhance(pi: ExtensionAPI): Promise<void> {
         return;
       }
       try {
-        const result = await compactResponseChain(model, auth, {
-          input: standaloneCompactionInput(model, ctx),
-        });
+        const result = await manualCompaction.compact(model, auth, ctx);
         ctx.ui.notify(`Server compaction completed: ${result.responseId}.`, "info");
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);

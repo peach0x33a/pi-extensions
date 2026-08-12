@@ -1,7 +1,6 @@
 import { loadConfig, loadPiModelsConfig } from "./config";
-import { ModelsDevCache } from "./cache";
-import { resolveModel } from "./resolver";
-import { FILLABLE_FIELDS, modelFromModelsDev } from "./field-mapper";
+import { SourceResolver } from "./resolver";
+import { mapResolvedModel } from "./field-mapper";
 import { ConfigDumper, type ResolutionMap } from "./debug";
 import { errorMessage, LOG_PREFIX } from "./util";
 import type {
@@ -33,20 +32,7 @@ export default async function autoModelConfig(pi: ExtensionAPI): Promise<void> {
     return;
   }
 
-  const cache = new ModelsDevCache(config);
-  let modelsDev = {};
-  const needsModelsDev = Object.values(config.mapping).some((provider) =>
-    Object.values(provider).some((source) => !source.startsWith("codex/")),
-  );
-  if (needsModelsDev) {
-    try {
-      modelsDev = await cache.get();
-    } catch (error) {
-      console.error(`${LOG_PREFIX} Failed to load models.dev data: ${errorMessage(error)}`);
-      return;
-    }
-  }
-
+  const resolver = new SourceResolver(config);
   const registrations: Array<{ name: string; config: ProviderConfig }> = [];
   const resolutions: ResolutionMap = new Map();
   let failed = false;
@@ -59,31 +45,25 @@ export default async function autoModelConfig(pi: ExtensionAPI): Promise<void> {
     resolutions.set(providerName, providerResolutions);
 
     for (const [modelId, source] of Object.entries(providerMappings)) {
-      const resolved = resolveModel(modelsDev, source);
+      let resolved;
+      try {
+        resolved = await resolver.resolve(source);
+      } catch (error) {
+        console.error(`${LOG_PREFIX} Failed to load models.dev data: ${errorMessage(error)}`);
+        return;
+      }
       if (!resolved) {
         failed = true;
         providerResolutions.set(modelId, { source, filledFields: [], warning: "source not found" });
         continue;
       }
 
-      const fromSource = modelFromModelsDev(modelId, resolved.data);
-      const filled: ProviderModelConfig = resolved.piMetadata
-        ? {
-            ...fromSource,
-            thinkingLevelMap: resolved.piMetadata.thinkingLevelMap,
-            compat: resolved.piMetadata.compat,
-            cost: resolved.piMetadata.cost,
-          }
-        : fromSource;
-      const overridden = mergeUserOverrides(filled, existingModels.get(modelId));
-      models.push(filled);
+      const mapped = mapResolvedModel(modelId, resolved, existingModels.get(modelId));
+      models.push(mapped.model);
       providerResolutions.set(modelId, {
-        source: resolved.source,
-        filledFields: [
-          ...FILLABLE_FIELDS.filter((field) => !overridden.includes(field)),
-          ...(resolved.piMetadata && !overridden.includes("compat") ? ["compat"] : []),
-        ],
-        overriddenFields: overridden,
+        source: mapped.provenance.source,
+        filledFields: mapped.filledFields,
+        overriddenFields: mapped.overriddenFields,
       });
     }
 
@@ -94,7 +74,7 @@ export default async function autoModelConfig(pi: ExtensionAPI): Promise<void> {
     console.error(
       `${LOG_PREFIX} Registration aborted: one or more explicit models.dev sources could not be resolved`,
     );
-    await writeDebugDump(config.debug, piModels, registrations, resolutions, cache);
+    await writeDebugDump(config.debug, piModels, registrations, resolutions, resolver);
     return;
   }
 
@@ -103,7 +83,7 @@ export default async function autoModelConfig(pi: ExtensionAPI): Promise<void> {
     autofillRegisteredProviders().add(registration.name);
   }
 
-  await writeDebugDump(config.debug, piModels, registrations, resolutions, cache);
+  await writeDebugDump(config.debug, piModels, registrations, resolutions, resolver);
 }
 
 export function validateMappingCoverage(
@@ -168,44 +148,12 @@ function modelEntriesById(provider: PiProviderEntry): Map<string, PiModelEntry |
   );
 }
 
-const OVERRIDABLE_FIELDS = [
-  "name",
-  "contextWindow",
-  "maxTokens",
-  "reasoning",
-  "input",
-  "api",
-  "baseUrl",
-  "headers",
-  "compat",
-  "thinkingLevelMap",
-] as const;
-
-function mergeUserOverrides(
-  filled: ProviderModelConfig,
-  userFields: PiModelEntry | undefined,
-): string[] {
-  if (!userFields) return [];
-  const overridden: string[] = [];
-  for (const field of OVERRIDABLE_FIELDS) {
-    if (userFields[field] !== undefined) {
-      (filled as unknown as Record<string, unknown>)[field] = userFields[field];
-      overridden.push(field);
-    }
-  }
-  if (userFields.cost !== undefined) {
-    filled.cost = { ...filled.cost, ...userFields.cost };
-    overridden.push("cost");
-  }
-  return overridden;
-}
-
 async function writeDebugDump(
   debug: DebugConfig | undefined,
   piModels: PiModelsConfig,
   registrations: Array<{ name: string; config: ProviderConfig }>,
   resolutions: ResolutionMap,
-  cache: ModelsDevCache,
+  resolver: SourceResolver,
 ): Promise<void> {
   if (!debug) return;
   const before = diagnosticSnapshot(piModels);
@@ -213,7 +161,12 @@ async function writeDebugDump(
   const afterProviders = after.providers as Record<string, unknown>;
   for (const { name, config } of registrations) afterProviders[name] = redactProvider(config);
   try {
-    await new ConfigDumper(debug).dump(before, after, resolutions, await cache.getAge());
+    await new ConfigDumper(debug).dump(
+      before,
+      after,
+      resolutions,
+      await resolver.getModelsDevCacheAge(),
+    );
   } catch (error) {
     console.warn(`${LOG_PREFIX} Could not write debug dump: ${errorMessage(error)}`);
   }

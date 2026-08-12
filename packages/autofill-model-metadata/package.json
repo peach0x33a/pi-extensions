@@ -12,10 +12,12 @@
   "type": "module",
   "files": [
     "cache.ts",
+    "codex-adapter.ts",
     "config.ts",
     "debug.ts",
     "field-mapper.ts",
     "index.ts",
+    "models-dev-adapter.ts",
     "resolver.ts",
     "types-ext.ts",
     "types.ts",

@@ -1,99 +1,50 @@
-import { codexSourceModel } from "pi-codex-gpt-metadata";
-import { validateModelsDevModel } from "./cache";
-import { errorMessage, LOG_PREFIX } from "./util";
-import type { ModelsDevData, ModelsDevModel } from "./types";
+import { ModelsDevCache } from "./cache";
+import { resolveCodexSource } from "./codex-adapter";
+import { resolveModelsDevSource } from "./models-dev-adapter";
+import { LOG_PREFIX } from "./util";
+import type { AutoModelConfig, ModelsDevData, ResolvedSource } from "./types";
 
-export interface Resolution {
-  data: ModelsDevModel;
-  /** Exact configured metadata source, e.g. openai/gpt-4o or codex/gpt-5.6-sol. */
-  source: string;
-  piMetadata?: {
-    thinkingLevelMap: Record<string, string | null>;
-    compat: Record<string, boolean>;
-    cost: import("./types-ext").ModelCost;
-  };
-}
+/** Statically dispatch configured sources while acquiring models.dev at most once. */
+export class SourceResolver {
+  private modelsDevPromise: Promise<ModelsDevData> | undefined;
 
-/**
- * Resolve only an explicit `models.dev-provider/models.dev-model` mapping.
- * No global fallback: metadata may differ between source providers.
- */
-export function resolveModel(modelsDev: ModelsDevData, target: string): Resolution | null {
-  const codexModel = codexSourceModel(target);
-  if (codexModel) {
-    return {
-      source: target,
-      data: {
-        id: codexModel.id,
-        name: codexModel.name,
-        reasoning: codexModel.reasoning,
-        modalities: { input: codexModel.input },
-        cost: {
-          input: codexModel.cost.input,
-          output: codexModel.cost.output,
-          cache_read: codexModel.cost.cacheRead,
-          cache_write: codexModel.cost.cacheWrite,
-        },
-        limit: { context: codexModel.contextWindow, output: codexModel.maxTokens },
-      },
-      piMetadata: {
-        thinkingLevelMap: codexModel.thinkingLevelMap,
-        compat: codexModel.compat,
-        cost: codexModel.cost,
-      },
-    };
-  }
+  constructor(
+    config: Pick<AutoModelConfig, "cacheTTL" | "cachePath"> = {},
+    private readonly cache: Pick<ModelsDevCache, "get" | "getAge"> = new ModelsDevCache(config),
+  ) {}
 
-  const slashIndex = target.indexOf("/");
-  if (slashIndex <= 0 || slashIndex === target.length - 1) {
-    console.warn(
-      `${LOG_PREFIX} Invalid mapping "${target}" — expected "models.dev-provider/models.dev-model"`,
-    );
-    return null;
-  }
+  async resolve(source: string): Promise<ResolvedSource | null> {
+    const parsed = parseSource(source);
+    if (!parsed) return null;
 
-  const providerId = target.slice(0, slashIndex);
-  const requestedModelId = target.slice(slashIndex + 1);
-  const provider = modelsDev[providerId];
-  if (!provider) {
-    console.warn(`${LOG_PREFIX} Source provider "${providerId}" not found for ${target}`);
-    return null;
-  }
-
-  let model = provider.models[requestedModelId];
-  if (!model) {
-    const lower = requestedModelId.toLowerCase();
-    const matches = Object.entries(provider.models).filter(
-      ([key, candidate]) =>
-        key.toLowerCase() === lower || getCandidateId(candidate)?.toLowerCase() === lower,
-    );
-    if (matches.length > 1) {
-      console.warn(
-        `${LOG_PREFIX} Ambiguous source model "${target}": case-insensitive match hits ${matches.map(([key]) => key).join(", ")}`,
-      );
-      return null;
+    if (parsed.providerId === "codex") {
+      return resolveCodexSource(source, parsed.requestedModelId);
     }
-    model = matches[0]?.[1];
+
+    this.modelsDevPromise ??= this.cache.get();
+    return resolveModelsDevSource(
+      await this.modelsDevPromise,
+      source,
+      parsed.providerId,
+      parsed.requestedModelId,
+    );
   }
 
-  if (!model) {
-    console.warn(`${LOG_PREFIX} Source model "${requestedModelId}" not found in ${providerId}`);
-    return null;
-  }
-
-  try {
-    return {
-      data: validateModelsDevModel(`${providerId}/${requestedModelId}`, model),
-      source: target,
-    };
-  } catch (error) {
-    console.warn(`${LOG_PREFIX} Invalid source model "${target}": ${errorMessage(error)}`);
-    return null;
+  getModelsDevCacheAge(): Promise<number> {
+    return this.cache.getAge();
   }
 }
 
-function getCandidateId(value: unknown): string | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value) || !("id" in value))
-    return undefined;
-  return typeof value.id === "string" ? value.id : undefined;
+function parseSource(source: string): { providerId: string; requestedModelId: string } | null {
+  const slashIndex = source.indexOf("/");
+  if (slashIndex <= 0 || slashIndex === source.length - 1) {
+    console.warn(
+      `${LOG_PREFIX} Invalid mapping "${source}" — expected "models.dev-provider/models.dev-model"`,
+    );
+    return null;
+  }
+  return {
+    providerId: source.slice(0, slashIndex),
+    requestedModelId: source.slice(slashIndex + 1),
+  };
 }

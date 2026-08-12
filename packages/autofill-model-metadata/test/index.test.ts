@@ -123,6 +123,59 @@ describe("autoModelConfig", () => {
     expect(registered[0]?.config).not.toHaveProperty("streamSimple");
   });
 
+  it("resolves mixed sources with exactly one models.dev acquisition", async () => {
+    mocks.loadConfig.mockResolvedValue({
+      mapping: {
+        proxy: {
+          codex: "codex/gpt-5.6-sol",
+          first: "source/source-model",
+          second: "source/source-model",
+        },
+      },
+    });
+    mocks.loadPiModelsConfig.mockResolvedValue({
+      providers: { proxy: { models: ["codex", "first", "second"] } },
+    });
+    const registered: Array<{ name: string; config: ProviderConfig }> = [];
+
+    await autoModelConfig(fakePi((name, config) => registered.push({ name, config })));
+
+    expect(mocks.cacheGet).toHaveBeenCalledTimes(1);
+    expect(registered).toHaveLength(1);
+    expect(registered[0].config.models.map((model) => model.id)).toEqual([
+      "codex",
+      "first",
+      "second",
+    ]);
+  });
+
+  it("keeps mixed-provider registration atomic when any source is unresolved", async () => {
+    mocks.loadConfig.mockResolvedValue({
+      mapping: {
+        valid: { codex: "codex/gpt-5.6-sol" },
+        invalid: { missing: "source/missing" },
+      },
+    });
+    mocks.loadPiModelsConfig.mockResolvedValue({
+      providers: {
+        valid: { models: ["codex"] },
+        invalid: { models: ["missing"] },
+      },
+    });
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const registerProvider = vi.fn();
+    try {
+      await autoModelConfig(fakePi(registerProvider));
+      expect(mocks.cacheGet).toHaveBeenCalledTimes(1);
+      expect(registerProvider).not.toHaveBeenCalled();
+      expect(error).toHaveBeenCalledWith(expect.stringContaining("Registration aborted"));
+    } finally {
+      warning.mockRestore();
+      error.mockRestore();
+    }
+  });
+
   it("does not write routine output when separate runtimes initialize the extension", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
