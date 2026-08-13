@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { ModelCost } from "@earendil-works/pi-ai";
 import { loadConfig } from "./config.js";
+import { clearFastStatus, isFastEnabled, toggleFast, updateFastStatus } from "./fast-mode.js";
 import { compactionLifecycle } from "./lifecycle.js";
 import { effectiveBranchMessages, manualCompaction } from "./manual-compaction.js";
 import { isEligibleGptModelId, resolveCodexModel } from "./metadata.js";
@@ -139,10 +140,12 @@ export default async function gptEnhance(pi: ExtensionAPI): Promise<void> {
 
   pi.on("session_start", (_event, ctx) => {
     compactionLifecycle.restoreContext(ctx.model, effectiveBranchMessages(ctx));
+    updateFastStatus(ctx);
   });
 
   pi.on("model_select", (event, ctx) => {
     compactionLifecycle.restoreContext(event.model, effectiveBranchMessages(ctx));
+    updateFastStatus(ctx, event.model);
   });
 
   pi.on("message_end", async (event, ctx) => {
@@ -158,7 +161,10 @@ export default async function gptEnhance(pi: ExtensionAPI): Promise<void> {
   pi.on("session_before_switch", () => compactionLifecycle.clearContext());
   pi.on("session_before_fork", () => compactionLifecycle.clearContext());
   pi.on("session_before_tree", () => compactionLifecycle.clearContext());
-  pi.on("session_shutdown", () => compactionLifecycle.reset());
+  pi.on("session_shutdown", (_event, ctx) => {
+    clearFastStatus(ctx);
+    compactionLifecycle.reset();
+  });
 
   pi.on("session_before_compact", (event, ctx) => {
     const outcome = compactionLifecycle.beforeLocalCompaction(
@@ -188,19 +194,31 @@ export default async function gptEnhance(pi: ExtensionAPI): Promise<void> {
 
   pi.registerCommand("gpt-enhance", {
     description:
-      "Show GPT enhancement status, refresh capabilities, or compact the server response chain",
+      "Show GPT enhancement status, toggle Fast mode, refresh capabilities, or compact the server response chain",
     handler: async (args, ctx) => {
       const subcommand = args.trim() || "status";
       const model = ctx.model;
       if (!compactionLifecycle.isEligible(model)) {
+        updateFastStatus(ctx, model);
         ctx.ui.notify("Current model is not an eligible OpenAI Responses GPT model.", "info");
         return;
       }
       if (subcommand === "status") {
         const capability = compactionLifecycle.capability(model);
+        const fastState = isFastEnabled(model) ? "fast mode on (priority)" : "fast mode off";
         ctx.ui.notify(
-          `gpt-enhance: metadata enabled; server compaction ${capability}.`,
+          `gpt-enhance: metadata enabled; server compaction ${capability}; ${fastState}.`,
           capability === "unsupported" ? "warning" : "info",
+        );
+        updateFastStatus(ctx, model);
+        return;
+      }
+      if (subcommand === "fast") {
+        const enabled = toggleFast(model);
+        updateFastStatus(ctx, model);
+        ctx.ui.notify(
+          `gpt-enhance: fast mode ${enabled ? "enabled" : "disabled"} for ${model.provider}/${model.id}.`,
+          "info",
         );
         return;
       }
@@ -213,7 +231,7 @@ export default async function gptEnhance(pi: ExtensionAPI): Promise<void> {
         return;
       }
       if (subcommand !== "compact") {
-        ctx.ui.notify("Usage: /gpt-enhance [status|compact|update]", "warning");
+        ctx.ui.notify("Usage: /gpt-enhance [status|fast|compact|update]", "warning");
         return;
       }
       if (!ctx.isIdle()) {

@@ -36,9 +36,14 @@ pi -e ./packages/gpt-enhance
 
 ```text
 /gpt-enhance status
+/gpt-enhance fast
 /gpt-enhance compact
 /gpt-enhance update
 ```
+
+`/gpt-enhance fast` 按当前 `provider + api + model id + baseUrl` 切换 Fast mode。状态保存在独立的 `~/.pi/agent/gpt-enhance-preferences.json`，不会改写 `gpt-enhance.json` 或能力缓存文件；文件缺失或无效时按关闭处理。可通过 `PI_GPT_ENHANCE_PREFERENCES_FILE` 指定测试路径。Fast mode 与 `compression` 独立，即使关闭服务端压缩，启用 Fast 仍会在最终 OpenAI Responses 请求中发送 `service_tier: "priority"`；关闭时不会移除调用方已有的 `service_tier`。
+
+启用 Fast 后，状态栏会通过 `ctx.ui.setStatus("gpt-enhance.fast", ...)` 显示主题化的 `FAST`，当前模型不合格或 Fast 关闭时清除。扩展不会调用 `setFooter`，因此默认 footer 以及通过 `footerData.getExtensionStatuses()` 读取扩展状态的第三方自定义 footer 都保持兼容。第三方 Provider 若响应中省略 `service_tier`，Pi 可能无法计算 priority multiplier；请求仍会携带 priority。
 
 `/gpt-enhance` 等同于 `/gpt-enhance status`，显示当前模型的服务端压缩能力状态：
 

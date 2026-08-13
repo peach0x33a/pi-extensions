@@ -295,7 +295,7 @@ describe("Commands", () => {
     expect(notify).toHaveBeenCalledTimes(2);
     expect(notify).toHaveBeenNthCalledWith(
       1,
-      "gpt-enhance: metadata enabled; server compaction unknown.",
+      "gpt-enhance: metadata enabled; server compaction unknown; fast mode off.",
       "info",
     );
   });

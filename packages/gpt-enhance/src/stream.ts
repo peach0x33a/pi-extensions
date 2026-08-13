@@ -7,6 +7,7 @@ import {
   compactionLifecycle,
   type CompressionCapability as LifecycleCompressionCapability,
 } from "./lifecycle.js";
+import { withFastPayload } from "./fast-mode.js";
 import {
   compactResponseChain as compactManualResponseChain,
   type ManualCompactionOptionsInput,
@@ -86,10 +87,8 @@ export async function compactResponseChain(
 /** Pi's standard OpenAI Responses stream with capability probing and fallback. */
 export const streamGptEnhancedResponses: StreamFunction = (model, context, options) => {
   const typedModel = model as Model<"openai-responses">;
-  const prepared = compactionLifecycle.prepareStream(
-    typedModel,
-    options as SimpleStreamOptions | undefined,
-  );
+  const fastOptions = withFastPayload(typedModel, options as SimpleStreamOptions | undefined);
+  const prepared = compactionLifecycle.prepareStream(typedModel, fastOptions);
   if (prepared.kind === "generic") {
     return streamSimpleByApi(model, context, prepared.options);
   }
