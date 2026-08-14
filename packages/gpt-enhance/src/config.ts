@@ -5,16 +5,22 @@ import { join } from "node:path";
 export interface GptEnhanceConfig {
   enabled: boolean;
   compression: boolean;
+  applyPatch: boolean;
+  promoteSystemPromptToInstructions: boolean;
   compactThreshold?: number;
   thresholdRatio: number;
   notify: boolean;
+  statusBar: boolean;
 }
 
 const DEFAULT_CONFIG: GptEnhanceConfig = {
   enabled: true,
   compression: true,
+  applyPatch: false,
+  promoteSystemPromptToInstructions: true,
   thresholdRatio: 0.9,
   notify: true,
+  statusBar: true,
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -62,6 +68,14 @@ export function loadConfig(cwd = process.cwd()): GptEnhanceConfig {
       booleanValue(process.env.PI_GPT_ENHANCE_COMPRESSION) ??
       booleanValue(merged.compression) ??
       DEFAULT_CONFIG.compression,
+    applyPatch:
+      booleanValue(process.env.PI_GPT_ENHANCE_APPLY_PATCH) ??
+      booleanValue(merged.applyPatch) ??
+      DEFAULT_CONFIG.applyPatch,
+    promoteSystemPromptToInstructions:
+      booleanValue(process.env.PI_GPT_ENHANCE_PROMOTE_SYSTEM_PROMPT_TO_INSTRUCTIONS) ??
+      booleanValue(merged.promoteSystemPromptToInstructions) ??
+      DEFAULT_CONFIG.promoteSystemPromptToInstructions,
     ...(compactThreshold === undefined ? {} : { compactThreshold: Math.floor(compactThreshold) }),
     thresholdRatio:
       positiveNumber(process.env.PI_GPT_ENHANCE_THRESHOLD_RATIO) ??
@@ -71,5 +85,9 @@ export function loadConfig(cwd = process.cwd()): GptEnhanceConfig {
       booleanValue(process.env.PI_GPT_ENHANCE_NOTIFY) ??
       booleanValue(merged.notify) ??
       DEFAULT_CONFIG.notify,
+    statusBar:
+      booleanValue(process.env.PI_GPT_ENHANCE_STATUS_BAR) ??
+      booleanValue(merged.statusBar) ??
+      DEFAULT_CONFIG.statusBar,
   };
 }

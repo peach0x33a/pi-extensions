@@ -60,6 +60,12 @@ type ManualCompactionTokenState = {
 };
 
 type StreamCompactionTokenState = ManualCompactionTokenState;
+type PayloadHook = NonNullable<SimpleStreamOptions["onPayload"]>;
+type RetryPayloads = {
+  uncompressed: Record<string, unknown>;
+  withoutContinuation: Record<string, unknown>;
+  requestModel: Model<any>;
+};
 
 const CONTINUATION_RESET_STATUSES = new Set([400, 404, 409, 422]);
 const TRANSIENT_ASSISTANT_ERROR_PATTERNS = [
@@ -208,6 +214,66 @@ function compressionPayload(
   return next;
 }
 
+async function applyPayloadHook(
+  hook: PayloadHook | undefined,
+  payload: unknown,
+  model: Model<any>,
+): Promise<unknown> {
+  if (!hook) return payload;
+  const replacement = await hook(payload, model);
+  return replacement === undefined ? payload : replacement;
+}
+
+function clonePayload(payload: Record<string, unknown>): Record<string, unknown> {
+  return structuredClone(payload);
+}
+
+function uncompressedPayload(payload: Record<string, unknown>): Record<string, unknown> {
+  const next = clonePayload(payload);
+  delete next.context_management;
+  return next;
+}
+
+function withoutContinuationPayload(
+  payload: Record<string, unknown>,
+  model: Model<any>,
+): Record<string, unknown> {
+  const next = compressionPayload(clonePayload(payload), model, {
+    capability: "unknown",
+    previousResponseIdCapability: "unknown",
+  });
+  delete next.previous_response_id;
+  return next;
+}
+
+async function serializePayload(
+  hook: PayloadHook | undefined,
+  payload: Record<string, unknown>,
+  model: Model<any>,
+): Promise<string> {
+  const processed = await applyPayloadHook(hook, payload, model);
+  const serialized = JSON.stringify(processed);
+  if (serialized === undefined) {
+    throw new Error("Provider payload hook returned a value that cannot be serialized as JSON.");
+  }
+  return serialized;
+}
+
+function withPreparedPayload(
+  options: SimpleStreamOptions | undefined,
+  preparePayload: PayloadHook | undefined,
+): SimpleStreamOptions | undefined {
+  if (!preparePayload) return options;
+  const finalOnPayload = options?.onPayload;
+  return {
+    ...options,
+    onPayload: async (payload, requestModel) => {
+      const prepared = await applyPayloadHook(preparePayload, payload, requestModel);
+      return applyPayloadHook(finalOnPayload, prepared, requestModel);
+    },
+  };
+}
+
 function requestBody(init: RequestInit | undefined): Record<string, unknown> | undefined {
   if (typeof init?.body !== "string") return undefined;
   try {
@@ -321,10 +387,14 @@ class CompactionLifecycle {
     return true;
   }
 
-  prepareStream(model: Model<any>, options: SimpleStreamOptions | undefined): PreparedStream {
+  prepareStream(
+    model: Model<any>,
+    options: SimpleStreamOptions | undefined,
+    preparePayload?: PayloadHook,
+  ): PreparedStream {
     const config = loadConfig();
     if (!config.enabled || !config.compression || !this.isEligible(model)) {
-      return { kind: "generic", options };
+      return { kind: "generic", options: withPreparedPayload(options, preparePayload) };
     }
 
     const state = this.runtimeState(model);
@@ -333,34 +403,44 @@ class CompactionLifecycle {
     }
     if (state.previousResponseIdCapability === "unsupported") {
       this.disableServerCompression(state);
-      return { kind: "generic", options };
+      return { kind: "generic", options: withPreparedPayload(options, preparePayload) };
     }
     if (state.capability === "unknown" && cachedResponsesCapabilitySync(model) === "unsupported") {
       state.capability = "unsupported";
     }
     if (state.capability === "unsupported") {
-      return { kind: "generic", options };
+      return { kind: "generic", options: withPreparedPayload(options, preparePayload) };
     }
 
     const tokenState = this.captureTokenState(model, state);
-    let originalPayload: Record<string, unknown> | undefined;
-    const originalOnPayload = options?.onPayload;
+    let retryPayloads: RetryPayloads | undefined;
+    const finalOnPayload = options?.onPayload;
     return {
       kind: "enhanced",
       options: {
         ...options,
         onPayload: async (payload, requestModel) => {
-          const processed = (await originalOnPayload?.(payload, requestModel)) ?? payload;
-          if (!isRecord(processed)) return processed;
-          originalPayload = processed;
-          if (!this.isCurrentManualState(tokenState)) return processed;
-          return compressionPayload(processed, model, state);
+          retryPayloads = undefined;
+          const prepared = await applyPayloadHook(preparePayload, payload, requestModel);
+          if (!isRecord(prepared)) {
+            return applyPayloadHook(finalOnPayload, prepared, requestModel);
+          }
+          retryPayloads = {
+            uncompressed: uncompressedPayload(prepared),
+            withoutContinuation: withoutContinuationPayload(prepared, model),
+            requestModel,
+          };
+          const compressed = this.isCurrentManualState(tokenState)
+            ? compressionPayload(clonePayload(prepared), model, state)
+            : clonePayload(prepared);
+          return applyPayloadHook(finalOnPayload, compressed, requestModel);
         },
         fetch: this.createFallbackFetch({
           model,
           tokenState,
           ...(options?.fetch ? { originalFetch: options.fetch } : {}),
-          originalPayload: () => originalPayload,
+          retryPayloads: () => retryPayloads,
+          ...(finalOnPayload ? { finalOnPayload } : {}),
         }),
       },
     };
@@ -666,15 +746,28 @@ class CompactionLifecycle {
     model: Model<any>;
     tokenState: StreamCompactionTokenState;
     originalFetch?: FetchFunction;
-    originalPayload: () => Record<string, unknown> | undefined;
+    retryPayloads: () => RetryPayloads | undefined;
+    finalOnPayload?: PayloadHook;
   }): FetchFunction {
     const fetchImpl = params.originalFetch ?? globalThis.fetch;
+    // A fallback is a new provider request: build the internal variant first, then run the final hook.
+    const retry = async (
+      input: Parameters<FetchFunction>[0],
+      init: Parameters<FetchFunction>[1],
+      payload: Record<string, unknown>,
+      requestModel: Model<any>,
+    ): Promise<Response> =>
+      fetchImpl(input, {
+        ...init,
+        body: await serializePayload(params.finalOnPayload, payload, requestModel),
+      });
+
     return async (input, init) => {
       const enhancedBody = requestBody(init);
       const usedCompression = Array.isArray(enhancedBody?.context_management);
       if (!usedCompression) return fetchImpl(input, init);
 
-      const original = params.originalPayload();
+      const retryPayloads = params.retryPayloads();
       let first: Response;
       try {
         first = await fetchImpl(input, init);
@@ -685,8 +778,13 @@ class CompactionLifecycle {
         ) {
           throw error;
         }
-        if (!original) throw error;
-        const fallback = await fetchImpl(input, { ...init, body: JSON.stringify(original) });
+        if (!retryPayloads) throw error;
+        const fallback = await retry(
+          input,
+          init,
+          retryPayloads.uncompressed,
+          retryPayloads.requestModel,
+        );
         if (fallback.ok) {
           await this.disableStreamCompression(params.model, params.tokenState);
         }
@@ -701,7 +799,7 @@ class CompactionLifecycle {
         this.trackServerCompactionInspection(first, params.tokenState);
         return first;
       }
-      if (!original) return first;
+      if (!retryPayloads) return first;
 
       const previousResponseIdUnsupported =
         enhancedBody.previous_response_id !== undefined &&
@@ -725,17 +823,15 @@ class CompactionLifecycle {
           if (this.isCurrentManualState(params.tokenState)) {
             this.disableServerCompression(params.tokenState.state);
           }
-          return fetchImpl(input, { ...init, body: JSON.stringify(original) });
+          return retry(input, init, retryPayloads.uncompressed, retryPayloads.requestModel);
         }
 
-        const withoutContinuation = compressionPayload(original, params.model, {
-          capability: "unknown",
-          previousResponseIdCapability: "unknown",
-        });
-        const continued = await fetchImpl(input, {
-          ...init,
-          body: JSON.stringify(withoutContinuation),
-        });
+        const continued = await retry(
+          input,
+          init,
+          retryPayloads.withoutContinuation,
+          retryPayloads.requestModel,
+        );
         if (continued.ok) {
           await this.setResponsesCapability(params.model, params.tokenState, "supported");
           if (this.isCurrentManualState(params.tokenState)) {
@@ -746,7 +842,12 @@ class CompactionLifecycle {
         }
       }
 
-      const fallback = await fetchImpl(input, { ...init, body: JSON.stringify(original) });
+      const fallback = await retry(
+        input,
+        init,
+        retryPayloads.uncompressed,
+        retryPayloads.requestModel,
+      );
       if (fallback.ok) {
         await this.disableStreamCompression(params.model, params.tokenState);
       }

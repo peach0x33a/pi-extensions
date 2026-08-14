@@ -1,5 +1,7 @@
 import { convertToLlm, sessionEntryToContextMessages } from "@earendil-works/pi-coding-agent";
 import type { FetchFunction, Model } from "@earendil-works/pi-ai";
+import { loadConfig } from "./config.js";
+import { promoteSystemPromptToInstructions } from "./instructions.js";
 import { compactionLifecycle } from "./lifecycle.js";
 
 export type ManualCompactionResult = {
@@ -14,10 +16,19 @@ export type RequestAuth = {
 
 export type ManualCompactionOptions = {
   input?: unknown;
+  instructions?: string;
+  promoteSystemPromptToInstructions?: boolean;
   fetch?: FetchFunction;
 };
 
 export type ManualCompactionOptionsInput = ManualCompactionOptions | FetchFunction;
+
+export type CurrentBranchCompactionOptions = {
+  fetch?: FetchFunction;
+  promoteSystemPromptToInstructions?: boolean;
+};
+
+export type CurrentBranchCompactionOptionsInput = CurrentBranchCompactionOptions | FetchFunction;
 
 export type EffectiveBranchContext = {
   sessionManager: {
@@ -167,6 +178,25 @@ function isPreviousResponseIdUnsupported(response: Response, body: unknown): boo
   );
 }
 
+function prepareManualPayload(
+  input: unknown,
+  instructions: string | undefined,
+  promote: boolean,
+): { input: unknown; instructions?: string } {
+  const payload = {
+    input,
+    ...(instructions === undefined ? {} : { instructions }),
+  };
+  if (!promote || input === undefined) return payload;
+
+  const promoted = promoteSystemPromptToInstructions(payload);
+  if (!isRecord(promoted)) return payload;
+  return {
+    input: promoted.input,
+    ...(typeof promoted.instructions === "string" ? { instructions: promoted.instructions } : {}),
+  };
+}
+
 /** Compact a response chain or supplied provider input without invoking Pi local compaction. */
 export async function compactResponseChain(
   model: Model<any>,
@@ -175,7 +205,16 @@ export async function compactResponseChain(
 ): Promise<ManualCompactionResult> {
   const compactOptions: ManualCompactionOptions =
     typeof options === "function" ? { fetch: options } : options;
-  const plan = await compactionLifecycle.manualCompactionPlan(model, compactOptions.input);
+  const config = loadConfig();
+  const shouldPromote =
+    compactOptions.promoteSystemPromptToInstructions ??
+    (config.enabled && config.promoteSystemPromptToInstructions);
+  const preparedPayload = prepareManualPayload(
+    compactOptions.input,
+    compactOptions.instructions,
+    shouldPromote,
+  );
+  const plan = await compactionLifecycle.manualCompactionPlan(model, preparedPayload.input);
 
   const headers = { ...(model.headers ?? {}), ...(auth.headers ?? {}) } as Record<string, string>;
   if (auth.apiKey && !hasHeader(headers, "authorization")) {
@@ -194,22 +233,28 @@ export async function compactResponseChain(
     return { response, body };
   };
 
+  const basePayload: Record<string, unknown> = {
+    model: model.id,
+    ...(preparedPayload.instructions === undefined
+      ? {}
+      : { instructions: preparedPayload.instructions }),
+  };
   let usedPreviousResponseId = plan.kind === "previous-response";
   let result = await request(
     plan.kind === "previous-response"
-      ? { model: model.id, previous_response_id: plan.responseId }
-      : { model: model.id, input: plan.input },
+      ? { ...basePayload, previous_response_id: plan.responseId }
+      : { ...basePayload, input: plan.input },
   );
 
   if (
     usedPreviousResponseId &&
     !result.response.ok &&
-    compactOptions.input !== undefined &&
+    preparedPayload.input !== undefined &&
     isPreviousResponseIdUnsupported(result.response, result.body)
   ) {
     await compactionLifecycle.recordManualContinuationUnsupported(model, plan.token);
     usedPreviousResponseId = false;
-    result = await request({ model: model.id, input: compactOptions.input });
+    result = await request({ ...basePayload, input: preparedPayload.input });
   }
 
   if (!result.response.ok) {
@@ -235,11 +280,25 @@ export async function compactCurrentBranch(
   model: Model<any>,
   auth: RequestAuth,
   ctx: ManualCompactionContext,
-  fetch?: FetchFunction,
+  options: CurrentBranchCompactionOptionsInput = {},
 ): Promise<ManualCompactionResult> {
+  const compactOptions: CurrentBranchCompactionOptions =
+    typeof options === "function" ? { fetch: options } : options;
+  const input = buildManualCompactionInput(model, ctx);
+  const config = loadConfig();
+  const shouldPromote =
+    compactOptions.promoteSystemPromptToInstructions ??
+    (config.enabled && config.promoteSystemPromptToInstructions);
+  const prepared = shouldPromote ? promoteSystemPromptToInstructions({ input }) : { input };
+  const preparedPayload = isRecord(prepared) ? prepared : { input };
+
   return compactResponseChain(model, auth, {
-    input: buildManualCompactionInput(model, ctx),
-    ...(fetch ? { fetch } : {}),
+    input: preparedPayload.input,
+    ...(typeof preparedPayload.instructions === "string"
+      ? { instructions: preparedPayload.instructions }
+      : {}),
+    promoteSystemPromptToInstructions: shouldPromote,
+    ...(compactOptions.fetch ? { fetch: compactOptions.fetch } : {}),
   });
 }
 

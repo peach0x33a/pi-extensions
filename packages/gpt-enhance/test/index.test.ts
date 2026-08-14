@@ -1,5 +1,7 @@
-import { rmSync } from "node:fs";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   stream: vi.fn(() => ({ stream: true })),
@@ -32,11 +34,15 @@ import {
 } from "../src/capabilities";
 import { codexSourceModel, isEligibleGptModelId } from "../src/metadata";
 import { loadConfig } from "../src/config";
+import { promoteSystemPromptToInstructions } from "../src/instructions";
 import gptEnhance, { enhanceConfiguredModel } from "../src/index";
 
 const AUTOFILL_REGISTERED_PROVIDERS = Symbol.for(
   "pi-extensions.autofill-model-metadata.registered-providers",
 );
+const testDirectory = mkdtempSync(join(tmpdir(), "pi-gpt-enhance-index-"));
+const capabilityPath = join(testDirectory, "capabilities.json");
+const preferencePath = join(testDirectory, "preferences.json");
 
 const model = {
   id: "gpt-5.6-sol",
@@ -82,8 +88,12 @@ function assistantResponse(responseId: string) {
 }
 
 beforeEach(() => {
-  vi.stubEnv("PI_GPT_ENHANCE_CAPABILITIES_FILE", "/tmp/pi-gpt-enhance-capabilities-test.json");
-  rmSync("/tmp/pi-gpt-enhance-capabilities-test.json", { force: true });
+  vi.stubEnv("HOME", testDirectory);
+  vi.stubEnv("PI_GPT_ENHANCE_CAPABILITIES_FILE", capabilityPath);
+  vi.stubEnv("PI_GPT_ENHANCE_PREFERENCES_FILE", preferencePath);
+  rmSync(capabilityPath, { force: true });
+  rmSync(preferencePath, { force: true });
+  rmSync(`${preferencePath}.lock`, { force: true, recursive: true });
 });
 
 afterEach(() => {
@@ -97,21 +107,100 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+afterAll(() => {
+  rmSync(testDirectory, { force: true, recursive: true });
+});
+
 describe("Configuration", () => {
+  it("uses safe feature defaults and shows the status bar", () => {
+    vi.stubEnv("HOME", testDirectory);
+    expect(loadConfig(join(testDirectory, "missing-project"))).toMatchObject({
+      applyPatch: false,
+      promoteSystemPromptToInstructions: true,
+      statusBar: true,
+    });
+  });
+
+  it("loads prompt promotion and status bar preferences from project config", () => {
+    const projectDirectory = join(testDirectory, "project-config");
+    const configDirectory = join(projectDirectory, ".pi");
+    mkdirSync(configDirectory, { recursive: true });
+    writeFileSync(
+      join(configDirectory, "gpt-enhance.json"),
+      JSON.stringify({
+        promoteSystemPromptToInstructions: false,
+        statusBar: false,
+      }),
+    );
+
+    expect(loadConfig(projectDirectory)).toMatchObject({
+      promoteSystemPromptToInstructions: false,
+      statusBar: false,
+    });
+  });
+
   it("supports environment overrides without requiring config files", () => {
     vi.stubEnv("PI_GPT_ENHANCE_ENABLED", "false");
     vi.stubEnv("PI_GPT_ENHANCE_COMPRESSION", "false");
     vi.stubEnv("PI_GPT_ENHANCE_COMPACT_THRESHOLD", "200000");
     vi.stubEnv("PI_GPT_ENHANCE_THRESHOLD_RATIO", "0.8");
     vi.stubEnv("PI_GPT_ENHANCE_NOTIFY", "true");
+    vi.stubEnv("PI_GPT_ENHANCE_APPLY_PATCH", "true");
+    vi.stubEnv("PI_GPT_ENHANCE_PROMOTE_SYSTEM_PROMPT_TO_INSTRUCTIONS", "false");
+    vi.stubEnv("PI_GPT_ENHANCE_STATUS_BAR", "false");
 
     expect(loadConfig("/path/without/project/config")).toEqual({
       enabled: false,
       compression: false,
+      applyPatch: true,
+      promoteSystemPromptToInstructions: false,
       compactThreshold: 200000,
       thresholdRatio: 0.8,
       notify: true,
+      statusBar: false,
     });
+  });
+});
+
+describe("Instructions promotion", () => {
+  it("moves only a leading non-empty developer/system string without mutation", () => {
+    const payload = {
+      model: model.id,
+      input: [
+        { role: "developer", content: "  system policy  " },
+        { role: "user", content: "hello" },
+      ],
+    };
+    const result = promoteSystemPromptToInstructions(payload) as Record<string, unknown>;
+
+    expect(result).toEqual({
+      model: model.id,
+      instructions: "  system policy  ",
+      input: [{ role: "user", content: "hello" }],
+    });
+    expect(payload).toEqual({
+      model: model.id,
+      input: [
+        { role: "developer", content: "  system policy  " },
+        { role: "user", content: "hello" },
+      ],
+    });
+  });
+
+  it.each([
+    { instructions: "existing", input: [{ role: "developer", content: "new" }] },
+    {
+      input: [
+        { role: "user", content: "first" },
+        { role: "developer", content: "later" },
+      ],
+    },
+    { input: [{ role: "developer", content: [{ type: "input_text", text: "structured" }] }] },
+    { input: [{ role: "system", content: "   " }] },
+    { input: "not-an-array" },
+    null,
+  ])("leaves non-promotable payloads unchanged: %o", (payload) => {
+    expect(promoteSystemPromptToInstructions(payload)).toBe(payload);
   });
 });
 
@@ -162,6 +251,52 @@ describe("Codex metadata", () => {
 });
 
 describe("Provider composition", () => {
+  it("keeps apply_patch off by default and defers opt-in registration to lifecycle sync", async () => {
+    const defaultRegisterTool = vi.fn();
+    await gptEnhance({
+      ...fakePi(vi.fn()),
+      registerTool: defaultRegisterTool,
+    } as never);
+    expect(defaultRegisterTool).not.toHaveBeenCalled();
+
+    vi.stubEnv("PI_GPT_ENHANCE_APPLY_PATCH", "true");
+    const allTools: Array<Record<string, unknown>> = [];
+    const activeTools = ["read"];
+    const registerTool = vi.fn((definition: { name: string }) => {
+      allTools.push({
+        name: definition.name,
+        sourceInfo: {
+          path: "/extension/gpt-enhance",
+          source: "package",
+          scope: "project",
+          origin: "package",
+          baseDir: "/extension",
+        },
+      });
+    });
+    const on = vi.fn();
+    const optInPi = {
+      ...fakePi(vi.fn()),
+      registerTool,
+      getAllTools: vi.fn(() => allTools),
+      getActiveTools: vi.fn(() => [...activeTools]),
+      setActiveTools: vi.fn((next: string[]) => {
+        activeTools.splice(0, activeTools.length, ...next);
+      }),
+      on,
+    };
+    await gptEnhance(optInPi as never);
+
+    expect(registerTool).not.toHaveBeenCalled();
+    expect(on.mock.calls.map(([event]) => event)).toContain("before_agent_start");
+    const sessionStart = on.mock.calls.find(([event]) => event === "session_start")?.[1] as
+      ((event: unknown, ctx: { model: unknown }) => void) | undefined;
+    expect(sessionStart).toBeTypeOf("function");
+    sessionStart?.({ type: "session_start", reason: "startup" }, { model });
+    expect(registerTool).toHaveBeenCalledOnce();
+    expect(activeTools).toContain("apply_patch");
+  });
+
   it("registers metadata and the enhanced stream when used alone", async () => {
     vi.stubEnv("PI_GPT_ENHANCE_ENABLED", "true");
     mocks.modelsConfig = {
@@ -217,6 +352,51 @@ describe("Provider composition", () => {
 });
 
 describe("Commands", () => {
+  it("completes every supported subcommand with descriptions", async () => {
+    const commands = new Map<
+      string,
+      {
+        getArgumentCompletions?: (
+          prefix: string,
+        ) =>
+          | Array<{ value: string; label: string; description?: string }>
+          | null
+          | Promise<Array<{ value: string; label: string; description?: string }> | null>;
+        handler: (args: string, ctx: any) => Promise<void>;
+      }
+    >();
+    await gptEnhance({
+      registerProvider: vi.fn(),
+      registerCommand: vi.fn((name: string, options: any) => commands.set(name, options)),
+      on: vi.fn(),
+    } as never);
+    const complete = commands.get("gpt-enhance")?.getArgumentCompletions;
+
+    await expect(Promise.resolve(complete?.(""))).resolves.toEqual([
+      { value: "status", label: "status", description: "Show enhancement status" },
+      { value: "fast", label: "fast", description: "Toggle Fast mode" },
+      {
+        value: "update",
+        label: "update",
+        description: "Clear the compaction capability cache",
+      },
+      {
+        value: "compact",
+        label: "compact",
+        description: "Compact the server response chain",
+      },
+    ]);
+    await expect(Promise.resolve(complete?.("C"))).resolves.toEqual([
+      {
+        value: "compact",
+        label: "compact",
+        description: "Compact the server response chain",
+      },
+    ]);
+    await expect(Promise.resolve(complete?.("status "))).resolves.toBeNull();
+    await expect(Promise.resolve(complete?.("missing"))).resolves.toBeNull();
+  });
+
   it("delegates compact to the manual-compaction operation without invoking Pi compaction", async () => {
     const commands = new Map<string, { handler: (args: string, ctx: any) => Promise<void> }>();
     await gptEnhance({
@@ -247,9 +427,19 @@ describe("Commands", () => {
     await commands.get("gpt-enhance")?.handler("compact", ctx);
 
     expect(compactOperation).toHaveBeenCalledOnce();
-    expect(compactOperation).toHaveBeenCalledWith(model, auth, ctx);
+    expect(compactOperation).toHaveBeenCalledWith(model, auth, ctx, {
+      promoteSystemPromptToInstructions: true,
+    });
     expect(compact).not.toHaveBeenCalled();
-    expect(notify).toHaveBeenCalledWith("Server compaction completed: cmp_command.", "info");
+    expect(notify).toHaveBeenCalledWith(
+      [
+        "gpt-enhance / compact",
+        "  model     proxy/gpt-5.6-sol",
+        "  state     completed",
+        "  response  cmp_command",
+      ].join("\n"),
+      "info",
+    );
   });
 
   it("clears current provider capabilities with update", async () => {
@@ -270,7 +460,12 @@ describe("Commands", () => {
 
     await expect(cachedPreviousResponseIdCapability(model)).resolves.toBe("unknown");
     expect(notify).toHaveBeenCalledWith(
-      expect.stringContaining("capability cache cleared"),
+      [
+        "gpt-enhance / update",
+        "  model         proxy/gpt-5.6-sol",
+        "  cache         cleared",
+        "  next request  will probe support",
+      ].join("\n"),
       "info",
     );
   });
@@ -295,7 +490,16 @@ describe("Commands", () => {
     expect(notify).toHaveBeenCalledTimes(2);
     expect(notify).toHaveBeenNthCalledWith(
       1,
-      "gpt-enhance: metadata enabled; server compaction unknown; fast mode off.",
+      [
+        "gpt-enhance",
+        "  model           proxy/gpt-5.6-sol",
+        "  metadata        on",
+        "  server compact  not probed",
+        "  fast mode       off",
+        "  instructions    on",
+        "  apply_patch     off",
+        "  status bar      on",
+      ].join("\n"),
       "info",
     );
   });
@@ -399,6 +603,69 @@ describe("Stream compatibility", () => {
 });
 
 describe("Responses enhancement", () => {
+  it("promotes instructions before the final provider hook", async () => {
+    vi.stubEnv("PI_GPT_ENHANCE_COMPRESSION", "false");
+    const seen: unknown[] = [];
+    const onPayload = vi.fn((payload: unknown) => {
+      seen.push(structuredClone(payload));
+      return payload;
+    });
+    streamGptEnhancedResponses(model, context, { apiKey: "test", onPayload });
+    const options = mocks.genericStream.mock.calls.at(-1)?.[2];
+    const result = await options.onPayload(
+      {
+        model: model.id,
+        input: [
+          { role: "developer", content: "system" },
+          { role: "user", content: "hello" },
+        ],
+      },
+      model,
+    );
+
+    expect(seen).toEqual([
+      {
+        model: model.id,
+        instructions: "system",
+        input: [{ role: "user", content: "hello" }],
+      },
+    ]);
+    expect(result).toEqual(seen[0]);
+  });
+
+  it("preserves the input shape when prompt promotion is disabled", async () => {
+    vi.stubEnv("PI_GPT_ENHANCE_COMPRESSION", "false");
+    vi.stubEnv("PI_GPT_ENHANCE_PROMOTE_SYSTEM_PROMPT_TO_INSTRUCTIONS", "false");
+    const onPayload = vi.fn((payload: unknown) => payload);
+    streamGptEnhancedResponses(model, context, { apiKey: "test", onPayload });
+    const options = mocks.genericStream.mock.calls.at(-1)?.[2];
+    const input = [
+      { role: "developer", content: "system" },
+      { role: "user", content: "hello" },
+    ];
+    await options.onPayload({ model: model.id, input }, model);
+
+    expect(onPayload).toHaveBeenCalledWith({ model: model.id, input }, model);
+  });
+
+  it("does not duplicate a preexisting instructions value", async () => {
+    vi.stubEnv("PI_GPT_ENHANCE_COMPRESSION", "false");
+    const onPayload = vi.fn((payload: unknown) => payload);
+    streamGptEnhancedResponses(model, context, { apiKey: "test", onPayload });
+    const options = mocks.genericStream.mock.calls.at(-1)?.[2];
+    const payload = {
+      model: model.id,
+      instructions: "provider instructions",
+      input: [
+        { role: "developer", content: "system" },
+        { role: "user", content: "hello" },
+      ],
+    };
+    await options.onPayload(payload, model);
+
+    expect(onPayload).toHaveBeenCalledWith(payload, model);
+  });
+
   it("enables only OpenAI Responses GPT model IDs", () => {
     expect(compactionLifecycle.isEligible(model)).toBe(true);
     expect(compactionLifecycle.isEligible({ ...model, api: "openai-completions" })).toBe(false);
@@ -1101,7 +1368,17 @@ describe("Responses enhancement", () => {
       bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
       return new Response("{}", { status: bodies.length === 1 ? 404 : 200 });
     }) as typeof globalThis.fetch;
-    streamGptEnhancedResponses(model, context, { apiKey: "test", fetch: retryFetch });
+    const hookPayloads: Array<Record<string, unknown>> = [];
+    const onPayload = vi.fn((payload: unknown) => {
+      const requestPayload = payload as Record<string, unknown>;
+      hookPayloads.push(structuredClone(requestPayload));
+      requestPayload.store = false;
+    });
+    streamGptEnhancedResponses(model, context, {
+      apiKey: "test",
+      fetch: retryFetch,
+      onPayload,
+    });
     const options = mocks.stream.mock.calls[1]?.[2];
     const fullInput = [
       { role: "developer", content: "system" },
@@ -1122,9 +1399,61 @@ describe("Responses enhancement", () => {
       previous_response_id: "resp_stale",
       input: [{ role: "user", content: "next" }],
     });
-    expect(bodies[1]).toMatchObject({ input: fullInput, store: true });
+    expect(onPayload).toHaveBeenCalledTimes(2);
+    expect(hookPayloads[0]).toMatchObject({
+      previous_response_id: "resp_stale",
+      input: [{ role: "user", content: "next" }],
+    });
+    expect(hookPayloads[1]).toMatchObject({
+      input: fullInput.slice(1),
+      instructions: "system",
+    });
+    expect(hookPayloads[1]).not.toHaveProperty("previous_response_id");
+    expect(bodies[1]).toMatchObject({
+      input: fullInput.slice(1),
+      instructions: "system",
+      store: false,
+    });
     expect(bodies[1]).not.toHaveProperty("previous_response_id");
     expect(compactionLifecycle.capability(model)).toBe("supported");
+  });
+
+  it("removes a preexisting continuation before the retry final hook", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const fetch = vi.fn(async (_input: unknown, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return new Response("{}", { status: bodies.length === 1 ? 409 : 200 });
+    }) as typeof globalThis.fetch;
+    const hookPayloads: Array<Record<string, unknown>> = [];
+    const onPayload = vi.fn((payload: unknown) => {
+      hookPayloads.push(structuredClone(payload as Record<string, unknown>));
+    });
+    streamGptEnhancedResponses(model, context, { apiKey: "test", fetch, onPayload });
+    const options = mocks.stream.mock.calls.at(-1)?.[2];
+    const fullInput = [
+      { role: "user", content: "hello" },
+      { type: "message", role: "assistant", content: "answer" },
+      { role: "user", content: "next" },
+    ];
+    const payload = await options.onPayload(
+      {
+        model: model.id,
+        input: fullInput,
+        store: false,
+        previous_response_id: "provider_owned",
+      },
+      model,
+    );
+    await options.fetch("https://example.com/v1/responses", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+
+    expect(onPayload).toHaveBeenCalledTimes(2);
+    expect(hookPayloads[0]).toMatchObject({ previous_response_id: "provider_owned" });
+    expect(hookPayloads[1]).toMatchObject({ input: fullInput });
+    expect(hookPayloads[1]).not.toHaveProperty("previous_response_id");
+    expect(bodies[1]).not.toHaveProperty("previous_response_id");
   });
 
   it("disables server compaction when previous_response_id is unsupported", async () => {
@@ -1188,7 +1517,12 @@ describe("Responses enhancement", () => {
       previous_response_id: "resp_before_unsupported",
       input: [{ role: "user", content: "next" }],
     });
-    expect(bodies[1]).toEqual({ model: model.id, input: fullInput, store: false });
+    expect(bodies[1]).toEqual({
+      model: model.id,
+      input: fullInput.slice(1),
+      instructions: "system",
+      store: false,
+    });
     expect(compactionLifecycle.capability(model)).toBe("unsupported");
     await expect(cachedPreviousResponseIdCapability(model)).resolves.toBe("unsupported");
 
@@ -1202,10 +1536,15 @@ describe("Responses enhancement", () => {
 
     expect(mocks.stream).toHaveBeenCalledTimes(enhancedCalls);
     expect(mocks.genericStream).toHaveBeenCalledTimes(genericCalls + 1);
-    expect(mocks.genericStream).toHaveBeenLastCalledWith(model, context, {
-      apiKey: "test",
-      fetch: restartFetch,
-    });
+    expect(mocks.genericStream).toHaveBeenLastCalledWith(
+      model,
+      context,
+      expect.objectContaining({
+        apiKey: "test",
+        fetch: restartFetch,
+        onPayload: expect.any(Function),
+      }),
+    );
   });
 
   it("keeps response IDs isolated by base URL", async () => {

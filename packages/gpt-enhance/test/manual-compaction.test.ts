@@ -1,5 +1,7 @@
-import { rmSync } from "node:fs";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as capabilities from "../src/capabilities";
 import {
   cachedPreviousResponseIdCapabilitySync,
@@ -26,6 +28,8 @@ const model = {
 };
 
 const timestamp = "2026-01-01T00:00:00.000Z";
+const testDirectory = mkdtempSync(join(tmpdir(), "pi-gpt-enhance-manual-"));
+const capabilityPath = join(testDirectory, "capabilities.json");
 
 function contextEntries(entries: unknown[], systemPrompt = "system") {
   return {
@@ -60,11 +64,9 @@ function assistantResponse(responseId: string) {
 }
 
 beforeEach(() => {
-  vi.stubEnv(
-    "PI_GPT_ENHANCE_CAPABILITIES_FILE",
-    "/tmp/pi-gpt-enhance-manual-capabilities-test.json",
-  );
-  rmSync("/tmp/pi-gpt-enhance-manual-capabilities-test.json", { force: true });
+  vi.stubEnv("HOME", testDirectory);
+  vi.stubEnv("PI_GPT_ENHANCE_CAPABILITIES_FILE", capabilityPath);
+  rmSync(capabilityPath, { force: true });
 });
 
 afterEach(() => {
@@ -72,6 +74,10 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+});
+
+afterAll(() => {
+  rmSync(testDirectory, { force: true, recursive: true });
 });
 
 describe("manual compaction transcript", () => {
@@ -106,10 +112,12 @@ describe("manual compaction transcript", () => {
 
     await compactCurrentBranch(model, { apiKey: "test-key" }, ctx, fetch);
 
+    expect(bodies[0]?.instructions).toBe("system");
     const input = JSON.stringify(bodies[0]?.input) ?? "";
     expect(input).toContain("compacted history");
     expect(input).toContain("kept turn");
     expect(input).not.toContain("old history that must be omitted");
+    expect(input).not.toContain('"role":"developer"');
   });
 
   it.each([
@@ -238,6 +246,64 @@ describe("manual compaction transcript", () => {
 });
 
 describe("manual compaction transport", () => {
+  it("preserves one instructions value across unsupported continuation fallback", async () => {
+    await compactionLifecycle.finishMessage(assistantResponse("resp_before_compaction"), model);
+    const ctx = contextEntries([
+      messageEntry("user-1", { role: "user", content: "question", timestamp: 1 }),
+    ]);
+    const bodies: Record<string, unknown>[] = [];
+    const fetch = vi.fn(async (_input: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      bodies.push(body);
+      return bodies.length === 1
+        ? new Response(
+            JSON.stringify({
+              error: { message: "previous_response_id is not supported here" },
+            }),
+            { status: 400 },
+          )
+        : new Response(JSON.stringify({ id: "cmp_fallback" }), { status: 200 });
+    }) as typeof globalThis.fetch;
+
+    await compactCurrentBranch(model, { apiKey: "test-key" }, ctx, fetch);
+
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]).toMatchObject({
+      model: model.id,
+      instructions: "system",
+      previous_response_id: "resp_before_compaction",
+    });
+    expect(bodies[1]).toMatchObject({
+      model: model.id,
+      instructions: "system",
+      input: [{ role: "user", content: [{ type: "input_text", text: "question" }] }],
+    });
+    expect(bodies[1]).not.toHaveProperty("previous_response_id");
+  });
+
+  it("can preserve the leading prompt when promotion is disabled", async () => {
+    const ctx = contextEntries([
+      messageEntry("user-1", { role: "user", content: "question", timestamp: 1 }),
+    ]);
+    const fetch = vi.fn(
+      async (_input: unknown, init?: RequestInit) =>
+        new Response(JSON.stringify({ id: "cmp_no_promotion" }), { status: 200 }),
+    ) as typeof globalThis.fetch;
+
+    await compactCurrentBranch(model, { apiKey: "test-key" }, ctx, {
+      fetch,
+      promoteSystemPromptToInstructions: false,
+    });
+
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
+      model: model.id,
+      input: [
+        { role: "developer", content: "system" },
+        { role: "user", content: [{ type: "input_text", text: "question" }] },
+      ],
+    });
+  });
+
   it("constructs auth headers, compacts the current chain, and records success", async () => {
     await compactionLifecycle.finishMessage(
       {
@@ -330,6 +396,94 @@ describe("manual compaction transport", () => {
     ).resolves.toEqual({ responseId: "cmp_cached" });
     expect(fetch).toHaveBeenCalledTimes(3);
     expect(JSON.parse(String(fetch.mock.calls[2]?.[1]?.body))).toEqual({ model: model.id, input });
+  });
+
+  it("promotes a direct-input prompt before the initial compact request", async () => {
+    const input = [
+      { role: "developer", content: "direct policy" },
+      { type: "message", role: "user", content: "question" },
+    ];
+    const fetch = vi.fn(
+      async () => new Response(JSON.stringify({ id: "cmp_direct" }), { status: 200 }),
+    ) as typeof globalThis.fetch;
+
+    await compactResponseChain(
+      model,
+      { apiKey: "test-key" },
+      {
+        input,
+        promoteSystemPromptToInstructions: true,
+        fetch,
+      },
+    );
+
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
+      model: model.id,
+      instructions: "direct policy",
+      input: [{ type: "message", role: "user", content: "question" }],
+    });
+  });
+
+  it("uses one promoted direct-input payload for continuation and fallback", async () => {
+    await compactionLifecycle.finishMessage(assistantResponse("resp_direct"), model);
+    const input = [
+      { role: "system", content: "direct policy" },
+      { type: "message", role: "user", content: "question" },
+    ];
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ error: { message: "previous_response_id is unsupported" } }),
+          { status: 400 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: "cmp_direct_fallback" }), { status: 200 }),
+      ) as typeof globalThis.fetch;
+
+    await compactResponseChain(
+      model,
+      { apiKey: "test-key" },
+      {
+        input,
+        promoteSystemPromptToInstructions: true,
+        fetch,
+      },
+    );
+
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
+      model: model.id,
+      instructions: "direct policy",
+      previous_response_id: "resp_direct",
+    });
+    expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({
+      model: model.id,
+      instructions: "direct policy",
+      input: [{ type: "message", role: "user", content: "question" }],
+    });
+  });
+
+  it("preserves direct input when promotion is explicitly disabled", async () => {
+    const input = [
+      { role: "developer", content: "direct policy" },
+      { type: "message", role: "user", content: "question" },
+    ];
+    const fetch = vi.fn(
+      async () => new Response(JSON.stringify({ id: "cmp_direct_disabled" }), { status: 200 }),
+    ) as typeof globalThis.fetch;
+
+    await compactResponseChain(
+      model,
+      { apiKey: "test-key" },
+      {
+        input,
+        promoteSystemPromptToInstructions: false,
+        fetch,
+      },
+    );
+
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({ model: model.id, input });
   });
 
   it("uses full input without a chain and preserves response validation errors", async () => {

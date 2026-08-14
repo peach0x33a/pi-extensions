@@ -7,7 +7,9 @@ import {
   compactionLifecycle,
   type CompressionCapability as LifecycleCompressionCapability,
 } from "./lifecycle.js";
-import { withFastPayload } from "./fast-mode.js";
+import { loadConfig } from "./config.js";
+import { fastPayloadHook } from "./fast-mode.js";
+import { promoteSystemPromptToInstructions } from "./instructions.js";
 import {
   compactResponseChain as compactManualResponseChain,
   type ManualCompactionOptionsInput,
@@ -84,11 +86,31 @@ export async function compactResponseChain(
   return compactManualResponseChain(model, auth, options);
 }
 
+function internalPayloadHook(model: Model<"openai-responses">): SimpleStreamOptions["onPayload"] {
+  const config = loadConfig();
+  const shouldPromote =
+    config.enabled &&
+    config.promoteSystemPromptToInstructions &&
+    compactionLifecycle.isEligible(model);
+  const applyFast = fastPayloadHook(model);
+  if (!shouldPromote) return applyFast;
+
+  return async (payload, requestModel) => {
+    const promoted = promoteSystemPromptToInstructions(payload);
+    if (!applyFast) return promoted;
+    const fast = await applyFast(promoted, requestModel);
+    return fast === undefined ? promoted : fast;
+  };
+}
+
 /** Pi's standard OpenAI Responses stream with capability probing and fallback. */
 export const streamGptEnhancedResponses: StreamFunction = (model, context, options) => {
   const typedModel = model as Model<"openai-responses">;
-  const fastOptions = withFastPayload(typedModel, options as SimpleStreamOptions | undefined);
-  const prepared = compactionLifecycle.prepareStream(typedModel, fastOptions);
+  const prepared = compactionLifecycle.prepareStream(
+    typedModel,
+    options as SimpleStreamOptions | undefined,
+    internalPayloadHook(typedModel),
+  );
   if (prepared.kind === "generic") {
     return streamSimpleByApi(model, context, prepared.options);
   }
