@@ -351,7 +351,7 @@ export default async function gptEnhance(pi: ExtensionAPI): Promise<void> {
               tone: config.statusBar ? "success" : "dim",
             },
           ],
-          capability === "unsupported" ? "warning" : "info",
+          "info",
         );
         refreshStatusBar(ctx, model);
         return;

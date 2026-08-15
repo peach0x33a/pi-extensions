@@ -31,6 +31,7 @@ import {
   cachedPreviousResponseIdCapability,
   cachedResponsesCapabilitySync,
   recordPreviousResponseIdCapability,
+  recordResponsesCapability,
 } from "../src/capabilities";
 import { codexSourceModel, isEligibleGptModelId } from "../src/metadata";
 import { loadConfig } from "../src/config";
@@ -495,6 +496,38 @@ describe("Commands", () => {
         "  model           proxy/gpt-5.6-sol",
         "  metadata        on",
         "  server compact  not probed",
+        "  fast mode       off",
+        "  instructions    on",
+        "  apply_patch     off",
+        "  status bar      on",
+      ].join("\n"),
+      "info",
+    );
+  });
+
+  it("reports unsupported server compaction as an informational status", async () => {
+    const commands = new Map<string, { handler: (args: string, ctx: any) => Promise<void> }>();
+    await gptEnhance({
+      registerProvider: vi.fn(),
+      registerCommand: vi.fn(
+        (name: string, options: { handler: (args: string, ctx: any) => Promise<void> }) => {
+          commands.set(name, options);
+        },
+      ),
+      on: vi.fn(),
+    } as never);
+    await recordResponsesCapability(model, "unsupported");
+    compactionLifecycle.prepareStream(model, undefined);
+    const notify = vi.fn();
+
+    await commands.get("gpt-enhance")?.handler("status", { model, ui: { notify } });
+
+    expect(notify).toHaveBeenCalledWith(
+      [
+        "gpt-enhance",
+        "  model           proxy/gpt-5.6-sol",
+        "  metadata        on",
+        "  server compact  unsupported",
         "  fast mode       off",
         "  instructions    on",
         "  apply_patch     off",
