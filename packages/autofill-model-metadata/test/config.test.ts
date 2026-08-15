@@ -23,6 +23,7 @@ describe("loadConfig", () => {
       // explicit source
       "cacheTTL": 3600,
       "cachePath": "~/cache.json",
+      "proxy": "socks5://user:pass@127.0.0.1:1080",
       "mapping": { "proxy": { "model-a": "source/source-model" } },
       "debug": { "enabled": true, "dumpPath": "~/dump.json", "diffOnly": false }
     }`,
@@ -31,6 +32,7 @@ describe("loadConfig", () => {
     await expect(loadConfig({ agentDir })).resolves.toEqual({
       cacheTTL: 3600,
       cachePath: "~/cache.json",
+      proxy: "socks5://user:pass@127.0.0.1:1080",
       mapping: { proxy: { "model-a": "source/source-model" } },
       debug: { enabled: true, dumpPath: "~/dump.json", diffOnly: false },
     });
@@ -43,6 +45,9 @@ describe("loadConfig", () => {
     [{ mapping: { proxy: { model: 1 } } }],
     [{ mapping: { proxy: { model: "missing-slash" } } }],
     [{ cacheTTL: -1, mapping: { proxy: { model: "source/model" } } }],
+    [{ proxy: 1, mapping: { proxy: { model: "source/model" } } }],
+    [{ proxy: "ftp://proxy.example.com:8080", mapping: { proxy: { model: "source/model" } } }],
+    [{ proxy: "not a URL", mapping: { proxy: { model: "source/model" } } }],
   ])("rejects malformed config %#", async (content) => {
     const agentDir = await tempAgentDir();
     await fs.writeFile(path.join(agentDir, "auto-models.jsonc"), JSON.stringify(content));

@@ -15,6 +15,7 @@ import type { ModelCost, ModelInput } from "./types-ext";
 const DEFAULT_AGENT_DIR = path.join(os.homedir(), ".pi", "agent");
 const MAPPING_FILENAME = "auto-models.jsonc";
 const MODELS_FILENAME = "models.json";
+const SUPPORTED_PROXY_PROTOCOLS = new Set(["http:", "https:", "socks:", "socks5:"]);
 
 export interface ConfigPaths {
   agentDir?: string;
@@ -80,7 +81,8 @@ function parseAutoModelConfig(cfg: Record<string, unknown>): AutoModelConfig {
 
   const cacheTTL = optionalNonNegativeNumber(cfg.cacheTTL, "cacheTTL");
   const cachePath = optionalString(cfg.cachePath, "cachePath");
-  return { mapping, cacheTTL, cachePath, debug: parseDebugConfig(cfg.debug) };
+  const proxy = optionalProxy(cfg.proxy);
+  return { mapping, cacheTTL, cachePath, proxy, debug: parseDebugConfig(cfg.debug) };
 }
 
 function parsePiModelsConfig(root: Record<string, unknown>): PiModelsConfig {
@@ -195,6 +197,25 @@ function optionalString(value: unknown, label: string): string | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "string") throw new Error(`${label} must be a string`);
   return value;
+}
+
+function optionalProxy(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") throw new Error('"proxy" must be a string URL');
+
+  const proxy = value.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(proxy);
+  } catch {
+    throw new Error('"proxy" must be a valid proxy URL');
+  }
+
+  if (!SUPPORTED_PROXY_PROTOCOLS.has(parsed.protocol)) {
+    throw new Error('"proxy" must use http://, https://, socks://, or socks5://');
+  }
+  if (!parsed.hostname) throw new Error('"proxy" must include a proxy host');
+  return proxy;
 }
 
 function optionalBoolean(value: unknown, label: string): boolean | undefined {

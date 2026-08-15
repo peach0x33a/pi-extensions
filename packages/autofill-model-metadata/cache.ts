@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { fetch as undiciFetch, ProxyAgent, type Dispatcher } from "undici";
 import {
   errorMessage,
   expandHome,
@@ -15,24 +16,42 @@ const API_URL = "https://models.dev/api.json";
 const DEFAULT_TTL_S = 86400;
 const DOWNLOAD_TIMEOUT_MS = 30000;
 
+export interface CacheRequestInit {
+  method?: string;
+  signal?: AbortSignal;
+  headers?: Record<string, string>;
+  dispatcher?: Dispatcher;
+}
+
+export interface CacheResponse {
+  ok: boolean;
+  status: number;
+  json(): Promise<unknown>;
+}
+
+export type CacheFetch = (input: string | URL, init?: CacheRequestInit) => Promise<CacheResponse>;
+
 export interface CacheDependencies {
-  fetch?: typeof fetch;
+  fetch?: CacheFetch;
   now?: () => number;
 }
 
 export class ModelsDevCache {
   private readonly cachePath: string;
   private readonly ttlMs: number;
-  private readonly fetchImpl: typeof fetch;
+  private readonly fetchImpl: CacheFetch;
+  private readonly proxyAgent?: Dispatcher;
   private readonly now: () => number;
 
   constructor(
-    config: Pick<AutoModelConfig, "cacheTTL" | "cachePath"> = {},
+    config: Pick<AutoModelConfig, "cacheTTL" | "cachePath" | "proxy"> = {},
     dependencies: CacheDependencies = {},
   ) {
     this.cachePath = expandHome(config.cachePath ?? DEFAULT_CACHE_PATH);
     this.ttlMs = (config.cacheTTL ?? DEFAULT_TTL_S) * 1000;
-    this.fetchImpl = dependencies.fetch ?? fetch;
+    this.proxyAgent = config.proxy ? new ProxyAgent(config.proxy) : undefined;
+    this.fetchImpl = (dependencies.fetch ??
+      (config.proxy ? undiciFetch : globalThis.fetch)) as CacheFetch;
     this.now = dependencies.now ?? Date.now;
   }
 
@@ -61,6 +80,7 @@ export class ModelsDevCache {
         method: "GET",
         signal: controller.signal,
         headers: { Accept: "application/json" },
+        ...(this.proxyAgent ? { dispatcher: this.proxyAgent } : {}),
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return validateModelsDevData(await response.json());

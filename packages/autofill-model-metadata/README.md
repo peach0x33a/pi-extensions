@@ -11,6 +11,7 @@
 - 映射必须完整覆盖目标 Provider，避免重新注册时静默丢失模型。
 - 保留 `models.json` 中用户明确设置的模型字段。
 - 缓存 models.dev 数据，默认有效期为 24 小时。
+- 支持通过一行代理 URL 配置 HTTP(S) 或 SOCKS/SOCKS5 网络代理，可填写用户名和密码。
 - 下载失败时可回退到结构有效的过期缓存。
 - 使用原子缓存写入，避免进程中断留下半写入文件。
 - 可输出经过凭据脱敏的调试快照。
@@ -22,7 +23,7 @@
 Pi 加载扩展时，本扩展会：
 
 1. 读取 `~/.pi/agent/models.json`，取得 Provider 的地址、API 类型、凭据、Headers 和模型列表。
-2. 读取 `~/.pi/agent/auto-models.jsonc`，取得每个 Pi 模型对应的显式元数据来源。
+2. 读取 `~/.pi/agent/auto-models.jsonc`，取得代理设置、每个 Pi 模型对应的显式元数据来源和缓存/调试选项。
 3. 检查映射是否完整、是否包含多余模型，以及配置字段类型是否正确。
 4. 按来源静态分派到 models.dev 或 Codex 适配器；仅在首次遇到 models.dev 来源时读取缓存或请求 API。
 5. 仅解析显式选中的来源模型，校验 models.dev 必要字段，并统一为来源无关的元数据与溯源记录。
@@ -53,6 +54,7 @@ pi.registerProvider()（仅当前运行时）
 - Node.js 具备原生 `fetch` 支持；建议使用当前 Node.js LTS。
 - 已在 `~/.pi/agent/models.json` 中配置自定义 Provider。
 - 使用 models.dev 来源时，可以访问 models.dev，或者本地已有有效缓存。
+- 如当前网络无法直接访问 models.dev，可在 `auto-models.jsonc` 中配置 HTTP(S) 或 SOCKS/SOCKS5 代理。
 
 > [!IMPORTANT]
 > Pi 扩展以当前用户权限运行。安装任何第三方扩展前都应检查其源码。
@@ -157,6 +159,9 @@ Provider 名称和模型 ID 是本地标识，可以与 models.dev 中的名称�
 
 ```jsonc
 {
+  // 可选；支持 http(s)://、socks:// 和 socks5://，可包含 user:password@
+  "proxy": "socks5://username:password@127.0.0.1:1080",
+
   // 单位：秒；默认 86400（24 小时）
   "cacheTTL": 86400,
 
@@ -171,6 +176,8 @@ Provider 名称和模型 ID 是本地标识，可以与 models.dev 中的名称�
   },
 }
 ```
+
+`proxy` 只代理本扩展对 models.dev API 的请求，不会修改 Pi 其他 Provider 的网络请求。代理地址、用户名和密码全部放在同一行 URL 中；密码包含特殊字符时请按 URL 规则进行百分号编码（例如 `@` 写成 `%40`）。不需要代理时省略该字段。
 
 映射结构为：
 
@@ -280,7 +287,7 @@ Codex 来源还会填充对应模型的 `thinkingLevelMap`、Responses `compat` 
 行为：
 
 1. 缓存仍然新鲜时，不访问网络。
-2. 缓存过期或不存在时，从 models.dev 下载最新数据。
+2. 缓存过期或不存在时，从 models.dev 下载最新数据；配置了 `proxy` 时，该请求通过指定代理发出。
 3. 下载成功后，使用临时文件和原子重命名更新缓存。
 4. 下载失败且存在结构有效的过期缓存时，使用过期缓存并打印警告。
 5. 下载失败且没有有效缓存时，中止注册。
@@ -399,7 +406,7 @@ Source model "..." not found
 Failed to load models.dev data: ...
 ```
 
-检查网络连接、代理设置和缓存文件。若缓存损坏，可删除：
+检查网络连接、`proxy` URL（必须是 `http://`、`https://`、`socks://` 或 `socks5://`）和缓存文件。若缓存损坏，可删除：
 
 ```bash
 rm ~/.pi/agent/models-dev-cache.json
@@ -476,7 +483,7 @@ bun run check
 | ----------------------- | -------------------------------------------------- |
 | `index.ts`              | 扩展入口、映射覆盖检查、原子 Provider 注册         |
 | `config.ts`             | 读取并验证 Pi 配置和映射配置                       |
-| `cache.ts`              | models.dev 下载、校验、缓存与回退                  |
+| `cache.ts`              | models.dev 下载、代理、校验、缓存与回退            |
 | `resolver.ts`           | 解析来源、静态分派，并延迟/复用 models.dev 获取    |
 | `models-dev-adapter.ts` | models.dev 选择、校验、推理选项解释和规范化        |
 | `codex-adapter.ts`      | 克隆并规范化独立包中的 Codex 规范目录值            |

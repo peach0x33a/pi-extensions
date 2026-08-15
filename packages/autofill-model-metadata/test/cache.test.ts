@@ -58,6 +58,26 @@ describe("ModelsDevCache", () => {
     ).toEqual([]);
   });
 
+  it.each(["http://user:pass@127.0.0.1:8080", "socks5://user:pass@127.0.0.1:1080"])(
+    "passes a proxy dispatcher to models.dev downloads for %s",
+    async (proxy) => {
+      const cachePath = await cacheFile(null);
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(new Response(JSON.stringify(modelsDev()), { status: 200 }));
+      const cache = new ModelsDevCache(
+        { cachePath, proxy },
+        { fetch: fetchMock, now: () => 50_000 },
+      );
+
+      await expect(cache.get()).resolves.toEqual(modelsDev());
+      expect(fetchMock).toHaveBeenCalledWith(
+        "https://models.dev/api.json",
+        expect.objectContaining({ dispatcher: expect.anything() }),
+      );
+    },
+  );
+
   it("refetches when the cached timestamp is in the future", async () => {
     const cachePath = await cacheFile({ _fetchedAt: 90_000, _source: "test", data: modelsDev() });
     const fetchMock = vi

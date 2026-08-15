@@ -9,7 +9,7 @@ export class SourceResolver {
   private modelsDevPromise: Promise<ModelsDevData> | undefined;
 
   constructor(
-    config: Pick<AutoModelConfig, "cacheTTL" | "cachePath"> = {},
+    config: Pick<AutoModelConfig, "cacheTTL" | "cachePath" | "proxy"> = {},
     private readonly cache: Pick<ModelsDevCache, "get" | "getAge"> = new ModelsDevCache(config),
   ) {}
 

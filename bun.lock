@@ -19,6 +19,7 @@
       "dependencies": {
         "comment-json": "^4.2.5",
         "pi-codex-gpt-metadata": "^0.1.0",
+        "undici": "^8.5.0",
       },
       "devDependencies": {
         "@types/node": "^25.6.0",

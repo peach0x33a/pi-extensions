@@ -44,6 +44,8 @@ export interface ModelsDevCost {
 export interface AutoModelConfig {
   cacheTTL?: number;
   cachePath?: string;
+  /** Proxy URL for models.dev downloads, e.g. http://user:pass@host:port. */
+  proxy?: string;
   mapping: Record<string, Record<string, string>>;
   debug?: DebugConfig;
 }
