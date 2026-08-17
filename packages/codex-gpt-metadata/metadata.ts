@@ -27,8 +27,8 @@ export interface CodexModelMetadata {
 }
 
 const CONTEXT_WINDOW = 272_000;
+const ONE_MILLION_CONTEXT_WINDOW = 1_000_000;
 const MAX_TOKENS = 128_000;
-const COMPACT_THRESHOLD = Math.floor(CONTEXT_WINDOW * 0.9);
 
 const BASE_THINKING_LEVELS = {
   off: null,
@@ -70,11 +70,12 @@ function model(
   defaultReasoningLevel: string,
   modelCost: CodexModelCost,
   supportsMax = false,
+  contextWindow = CONTEXT_WINDOW,
 ): CodexModelMetadata {
   return {
     id,
     name,
-    contextWindow: CONTEXT_WINDOW,
+    contextWindow,
     maxTokens: MAX_TOKENS,
     reasoning: true,
     input: ["text", "image"],
@@ -82,7 +83,7 @@ function model(
     thinkingLevelMap: supportsMax ? { ...MAX_THINKING_LEVELS } : { ...BASE_THINKING_LEVELS },
     compat: supportsMax ? { ...CACHE_COMPAT } : { ...BASE_COMPAT },
     defaultReasoningLevel,
-    compactThreshold: COMPACT_THRESHOLD,
+    compactThreshold: Math.floor(contextWindow * 0.9),
   };
 }
 
@@ -122,6 +123,14 @@ export const CODEX_GPT_MODELS: Readonly<Record<string, CodexModelMetadata>> = {
     "low",
     cost(5, 30, 0.5, 6.25, { input: 10, output: 45, cacheRead: 1, cacheWrite: 12.5 }),
     true,
+  ),
+  "gpt-5.6-sol[1m]": model(
+    "gpt-5.6-sol[1m]",
+    "GPT-5.6 Sol (1M)",
+    "low",
+    cost(5, 30, 0.5, 6.25, { input: 10, output: 45, cacheRead: 1, cacheWrite: 12.5 }),
+    true,
+    ONE_MILLION_CONTEXT_WINDOW,
   ),
   "gpt-5.6-terra": model(
     "gpt-5.6-terra",

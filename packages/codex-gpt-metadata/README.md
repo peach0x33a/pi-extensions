@@ -8,4 +8,4 @@ This package contains no Pi extension entry point and performs no provider regis
 import { codexSourceModel, resolveCodexModel } from "pi-codex-gpt-metadata";
 ```
 
-The catalog is mirrored from the OpenAI Codex models manager. See the consuming extension documentation for source revision and compatibility details.
+The catalog is mirrored from the OpenAI Codex models manager. The `gpt-5.6-sol[1m]` entry denotes Codex's 1M-context Sol variant; the `[1m]` suffix is part of the model ID and must be preserved in Pi mappings. See the consuming extension documentation for source revision and compatibility details.
