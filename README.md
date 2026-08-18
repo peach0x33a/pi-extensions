@@ -1,128 +1,136 @@
 # pi-extensions
 
-个人 Pi 扩展合集，使用 Bun workspace 管理。每个扩展都是一个独立的 Pi package；共享代码放在不含 Pi 入口的普通 workspace 包中。仓库根目录聚合所有扩展，便于整仓加载。
+English | [简体中文](README.zh-CN.md)
 
-## 扩展导航
+A personal collection of Pi extensions managed as a Bun workspace. Each extension is an independent Pi package; shared code lives in standard workspace packages without Pi entry points. The repository root aggregates all extensions so the entire repository can be loaded at once.
 
-| 扩展                                                            | 状态 | 说明                                                                         |
-| --------------------------------------------------------------- | ---- | ---------------------------------------------------------------------------- |
-| [`autofill-model-metadata`](./packages/autofill-model-metadata) | 可用 | 从 [models.dev](https://models.dev) 为 Pi 自定义 Provider 补全模型元数据。   |
-| [`gpt-enhance`](./packages/gpt-enhance)                         | 可用 | 为 Responses GPT 模型补全 Codex 元数据，并启用 OpenAI 服务端压缩与自动回退。 |
+## Extension Directory
 
-共享目录由 [`pi-codex-gpt-metadata`](./packages/codex-gpt-metadata) 提供；它不是 Pi 扩展，只用于避免两个扩展互相依赖或复制 Codex 模型数据。
+| Extension                                                       | Status    | Description                                                                                                                                  |
+| --------------------------------------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`autofill-model-metadata`](./packages/autofill-model-metadata) | Available | Completes model metadata for custom Pi providers using [models.dev](https://models.dev).                                                     |
+| [`gpt-enhance`](./packages/gpt-enhance)                         | Available | Adds Responses request enhancements, including experimental server-side compaction, Fast mode, prompt promotion, and optional `apply_patch`. |
 
-## 目录结构
+Codex metadata is maintained in the standalone [`pi-codex-gpt-metadata`](./packages/codex-gpt-metadata) catalog and registered by [`pi-autofill-model-metadata`](./packages/autofill-model-metadata). The catalog is a regular npm dependency rather than a Pi extension, so it intentionally does not appear in the Pi package gallery. `pi-gpt-enhance` neither provides nor depends on that metadata package.
+
+> [!WARNING]
+> Server-side compaction in `pi-gpt-enhance` is still experimental and currently has known issues. Keep Pi's native local-compaction fallback available.
+
+> [!TIP]
+> We are looking for a polished Pi status bar and a one-click compatibility path for `gpt-enhance` statuses. If you maintain or recommend one, please [open an issue](https://github.com/peach0x33a/pi-extensions/issues).
+
+## Directory Structure
 
 ```text
 .
-├── packages/                 # 独立扩展及不含 Pi 入口的共享包
-├── scripts/                  # 仓库维护脚本
-├── package.json              # 根 workspace 与整仓 Pi manifest
-├── bun.lock                  # 全仓唯一依赖锁文件
-└── tsconfig.base.json        # 所有扩展共享的 TypeScript 配置
+├── packages/                 # Independent extensions and shared packages without Pi entry points
+├── scripts/                  # Repository maintenance scripts
+├── package.json              # Root workspace and repository-wide Pi manifest
+├── bun.lock                  # The repository's single dependency lockfile
+└── tsconfig.base.json        # TypeScript configuration shared by all extensions
 ```
 
-## 环境要求
+## Requirements
 
-- Node.js 22.19 或更高版本
-- Bun 1.3.8 或更高版本
-- Pi 0.83 或兼容版本
+- Node.js 22.19 or later
+- Bun 1.3.8 or later
+- Pi 0.83 or a compatible version
 
-## 开始使用
+## Getting Started
 
-安装依赖：
+Install dependencies:
 
 ```bash
 bun install
 ```
 
-创建一个扩展：
+Create an extension:
 
 ```bash
 bun run new my-extension
 ```
 
-如需指定 npm 包名，可以传入第二个参数：
+To specify an npm package name, pass it as the second argument:
 
 ```bash
 bun run new my-extension @your-scope/pi-my-extension
 ```
 
-脚手架会创建 `packages/my-extension`。编辑 `src/index.ts` 后，可临时加载该扩展：
+The scaffolding command creates `packages/my-extension`. After editing `src/index.ts`, you can load the extension temporarily:
 
 ```bash
 pi -e ./packages/my-extension
 ```
 
-也可以临时加载仓库内的全部扩展：
+You can also temporarily load every extension in the repository:
 
 ```bash
 pi -e .
 ```
 
-## 常用命令
+## Common Commands
 
 ```bash
-bun run check          # 格式、类型和测试检查
-bun run format         # 格式化仓库
-bun run typecheck      # 检查所有含 typecheck 脚本的 workspace
-bun run test           # 测试所有含 test 脚本的 workspace
+bun run check          # Check formatting, types, and tests
+bun run format         # Format the repository
+bun run typecheck      # Check every workspace with a typecheck script
+bun run test           # Test every workspace with a test script
 ```
 
-## 包约定
+## Package Conventions
 
-- 新扩展入口统一为 `packages/<name>/src/index.ts`；迁入的既有扩展可以暂时保留根级 `index.ts`。
-- 共享 workspace 包不得声明 `pi.extensions`，也不得使用会被根 manifest 匹配的 `src/index.ts` 入口。
-- Pi 自带的包放入 `peerDependencies`，版本范围使用 `*`，避免重复安装运行时。
-- 第三方运行时依赖放入对应扩展的 `dependencies`，不能只放在根目录。
-- 新扩展默认带有 `"private": true`。发布到 npm 前应移除该字段，并补充许可证、仓库和发布配置。
-- 扩展由 Pi 直接加载 TypeScript，一般不需要构建步骤。
+- New extensions use `packages/<name>/src/index.ts` as their standard entry point; existing extensions migrated into the repository may temporarily retain a root-level `index.ts`.
+- Shared workspace packages must not declare `pi.extensions` or use a `src/index.ts` entry point that would be matched by the root manifest.
+- Pi-provided packages belong in `peerDependencies` with a `*` version range to avoid installing duplicate runtimes.
+- Third-party runtime dependencies belong in the corresponding extension's `dependencies`; declaring them only at the repository root is not sufficient.
+- New extensions include `"private": true` by default. Remove this field and add license, repository, and publishing configuration before publishing to npm.
+- Pi loads extension TypeScript directly, so a build step is generally unnecessary.
 
-## 安装整个仓库
+## Installing the Entire Repository
 
-本地开发可以使用 `pi -e .`。需要持久安装时，使用仓库绝对路径：
+Use `pi -e .` for local development. For a persistent installation, provide the repository's absolute path:
 
 ```bash
 pi install /absolute/path/to/pi-extensions
 ```
 
-从 GitHub 全局安装仓库内的全部扩展：
+Install all extensions in the repository globally from GitHub:
 
 ```bash
 pi install git:github.com/peach0x33a/pi-extensions
 ```
 
-只写入当前项目的 `.pi/settings.json`：
+Write the installation only to the current project's `.pi/settings.json`:
 
 ```bash
 pi install -l git:github.com/peach0x33a/pi-extensions
 ```
 
-不写入配置、仅临时试用：
+Try it temporarily without writing any configuration:
 
 ```bash
 pi -e git:github.com/peach0x33a/pi-extensions
 ```
 
-安装后可更新到仓库的最新版本：
+After installation, update to the repository's latest version:
 
 ```bash
 pi update --extensions
 ```
 
-需要固定版本时，在地址后添加 tag 或 commit，例如 `git:github.com/peach0x33a/pi-extensions@v0.1.0`。
+To pin a version, append a tag or commit to the address, for example `git:github.com/peach0x33a/pi-extensions@v0.1.0`.
 
-### 只启用一个扩展
+### Enabling Only One Extension
 
-发布到 npm 后，可以真正只安装单个扩展而不下载 monorepo：
+Once published to npm, an individual extension can be installed without downloading the monorepo:
 
 ```bash
 pi install npm:pi-autofill-model-metadata
 ```
 
-通过 Git 安装时，Pi 的 Git package 以整个仓库为安装单位，因此仍会下载完整仓库，但可以只加载指定扩展。安装后运行 `pi config`，在资源列表中禁用不需要的扩展即可。
+When installing through Git, Pi treats the entire repository as the installation unit for a Git package. It therefore still downloads the full repository, but you can configure Pi to load only a specific extension. After installation, run `pi config` and disable any unwanted extensions in the resource list.
 
-也可以把以下 package filter 合并到全局 `~/.pi/agent/settings.json`，只启用 `autofill-model-metadata`：
+Alternatively, merge the following package filter into the global `~/.pi/agent/settings.json` to enable only `autofill-model-metadata`:
 
 ```json
 {
@@ -135,45 +143,45 @@ pi install npm:pi-autofill-model-metadata
 }
 ```
 
-如果只想在当前项目启用，将相同配置写入项目的 `.pi/settings.json`。其他扩展的入口路径可以从上面的[扩展导航](#扩展导航)进入对应目录，并查看其 `package.json` 中的 `pi.extensions` 字段。
+To enable it only in the current project, add the same configuration to the project's `.pi/settings.json`. Entry-point paths for other extensions can be found by opening their directories from the [Extension Directory](#extension-directory) above and checking the `pi.extensions` field in each `package.json`.
 
-## 发布到 npm
+## Publishing to npm
 
-[Publish packages](./.github/workflows/publish.yml) workflow 会在发布 GitHub Release 或手动触发时执行以下步骤：
+The [Publish packages](./.github/workflows/publish.yml) workflow performs the following steps when a GitHub Release is published or the workflow is triggered manually:
 
-1. 安装锁定依赖并运行 `bun run check`。
-2. 自动发现所有未设置 `"private": true` 的 workspace。
-3. 使用各包的 `files` 白名单运行 `npm pack --dry-run`。
-4. 跳过 npm 上已经存在的相同版本。
-5. 使用 npm provenance 发布其余包。
+1. Installs locked dependencies and runs `bun run check`.
+2. Automatically discovers every workspace that does not set `"private": true`.
+3. Runs `npm pack --dry-run` using each package's `files` allowlist.
+4. Skips any version that already exists on npm.
+5. Publishes the remaining packages with npm provenance.
 
-首次发布的 npm 包尚不能配置 trusted publisher，因此需要先创建一个具有该包读写权限并允许绕过 2FA 的 npm granular access token，再保存为仓库 secret：
+A trusted publisher cannot be configured before an npm package's first release. First, create an npm granular access token with read and write access to the package and permission to bypass 2FA, then save it as a repository secret:
 
 ```bash
 gh secret set NPM_TOKEN --repo peach0x33a/pi-extensions
 ```
 
-首次发布成功后，在 npm 包设置中添加 GitHub Actions trusted publisher：
+After the first successful release, add a GitHub Actions trusted publisher in the npm package settings:
 
-- Organization or user：`peach0x33a`
-- Repository：`pi-extensions`
-- Workflow filename：`publish.yml`
-- Allowed action：`npm publish`
+- Organization or user: `peach0x33a`
+- Repository: `pi-extensions`
+- Workflow filename: `publish.yml`
+- Allowed action: `npm publish`
 
-确认 OIDC 发布成功后，删除长期 token：
+After confirming that OIDC publishing succeeds, delete the long-lived token:
 
 ```bash
 gh secret delete NPM_TOKEN --repo peach0x33a/pi-extensions
 ```
 
-workflow 在存在 `NPM_TOKEN` 时使用 token；secret 删除后，npm CLI 会通过 `id-token: write` 权限使用 trusted publishing。发布新版本时，先更新对应扩展 `package.json` 的 `version`，再发布一个 GitHub Release；也可以在 Actions 页面手动运行 `Publish packages`。Pi 直接加载 TypeScript 源码，因此这里的构建步骤是类型检查、测试和 npm tarball 内容校验，不会生成 JavaScript 构建目录。
+The workflow uses the token while `NPM_TOKEN` exists. After the secret is deleted, the npm CLI uses trusted publishing through the `id-token: write` permission. To publish a new version, first update the `version` in the corresponding extension's `package.json`, then publish a GitHub Release; alternatively, run `Publish packages` manually from the Actions page. Because Pi loads TypeScript source directly, the build process here consists of type checking, tests, and npm tarball content validation; it does not generate a JavaScript build directory.
 
-## 致谢与来源
+## Acknowledgments and Sources
 
-`autofill-model-metadata` 的设计和实现参考了 [opencode-auto-model-config](https://github.com/chisaato/opencode-auto-model-config)，这是一个为 OpenCode 提供类似模型元数据自动填充功能的插件。感谢原作者 chisaato 的工作与启发。
+The design and implementation of `autofill-model-metadata` were inspired by [opencode-auto-model-config](https://github.com/chisaato/opencode-auto-model-config), a plugin that provides similar automatic model-metadata completion for OpenCode. Thanks to the original author, chisaato, for their work and inspiration.
 
-模型元数据默认来自 [models.dev](https://models.dev)；`gpt-enhance` 额外依据 [OpenAI Codex CLI](https://github.com/openai/codex) 的模型目录提供 Codex GPT 元数据。数据准确性和更新频率由各自上游提供；代理服务的实际限制可能不同，应以服务商文档为准，并在 `models.json` 中使用用户覆盖字段进行修正。
+Model metadata comes from [models.dev](https://models.dev) or the standalone `pi-codex-gpt-metadata` catalog based on the [OpenAI Codex CLI](https://github.com/openai/codex), and is registered by `pi-autofill-model-metadata`. Data accuracy and update frequency are determined by the respective upstream sources. Actual proxy-service limits may differ; refer to the provider's documentation and use user override fields in `models.json` to make corrections.
 
-## 许可证
+## License
 
-各扩展独立声明许可证。`autofill-model-metadata` 基于其目录内的 [MIT 许可证](./packages/autofill-model-metadata/LICENSE) 发布；未声明许可证的扩展默认不授予再分发许可。
+Each extension declares its license independently. `autofill-model-metadata` is released under the [MIT License](./packages/autofill-model-metadata/LICENSE) in its directory. Extensions without a declared license grant no redistribution rights by default.

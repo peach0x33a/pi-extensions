@@ -9,7 +9,7 @@ import {
   recordResponsesCapability,
 } from "./capabilities.js";
 import { loadConfig } from "./config.js";
-import { isEligibleGptModelId } from "./metadata.js";
+import { isEligibleGptModelId } from "./model-eligibility.js";
 
 export type CompressionCapability = "unknown" | "supported" | "unsupported";
 

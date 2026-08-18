@@ -449,7 +449,6 @@ describe("Fast commands and status", () => {
       [
         "gpt-enhance",
         "  model           proxy/gpt-5.6-sol",
-        "  metadata        on",
         "  server compact  not probed",
         "  fast mode       off",
         "  instructions    on",

@@ -1,7 +1,7 @@
 {
   "name": "pi-gpt-enhance",
-  "version": "0.2.1",
-  "description": "Codex-style GPT metadata, optional apply_patch, and OpenAI Responses enhancements for Pi",
+  "version": "0.2.2",
+  "description": "OpenAI Responses compaction, Fast mode, prompt promotion, and optional apply_patch for Pi",
   "type": "module",
   "license": "(MIT AND Apache-2.0)",
   "keywords": [
@@ -16,13 +16,13 @@
   "files": [
     "src",
     "README.md",
+    "README.zh-CN.md",
     "LICENSE",
     "LICENSES",
     "NOTICE"
   ],
   "exports": {
     ".": "./src/index.ts",
-    "./metadata": "./src/metadata.ts",
     "./lifecycle": "./src/lifecycle.ts",
     "./manual-compaction": "./src/manual-compaction.ts",
     "./stream": "./src/stream.ts"
@@ -50,7 +50,6 @@
     "check": "bun run typecheck && bun run test"
   },
   "dependencies": {
-    "pi-codex-gpt-metadata": "^0.1.0",
     "proper-lockfile": "^4.1.2"
   },
   "peerDependencies": {

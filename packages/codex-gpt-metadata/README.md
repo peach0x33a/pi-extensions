@@ -1,8 +1,22 @@
 # pi-codex-gpt-metadata
 
-Shared Codex GPT model metadata used by Pi extensions in this repository.
+A standalone Codex GPT model-metadata catalog consumed directly by [`pi-autofill-model-metadata`](../autofill-model-metadata).
 
-This package contains no Pi extension entry point and performs no provider registration. It allows `pi-autofill-model-metadata` and `pi-gpt-enhance` to share one model catalog without either extension depending on the other.
+This package is a regular npm library, not a Pi extension. It has no Pi extension entry point, performs no provider registration, and does not depend on `pi-gpt-enhance`. Keeping the catalog separate allows metadata updates to be published independently from request-enhancement releases.
+
+## Why it is not in the Pi package gallery
+
+The Pi package gallery lists packages tagged with the `pi-package` keyword. `pi-codex-gpt-metadata` intentionally omits that keyword and has no `pi.extensions` manifest because installing it directly would not add any Pi functionality.
+
+Search for and install [`pi-autofill-model-metadata`](../autofill-model-metadata) in Pi instead:
+
+```bash
+pi install npm:pi-autofill-model-metadata
+```
+
+npm installs this catalog automatically as a direct dependency of the autofill extension.
+
+## Library usage
 
 ```ts
 import { codexSourceModel, resolveCodexModel } from "pi-codex-gpt-metadata";

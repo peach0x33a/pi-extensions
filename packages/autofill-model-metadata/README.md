@@ -1,88 +1,90 @@
+English | [简体中文](README.zh-CN.md)
+
 # pi-autofill-model-metadata
 
-一个 [Pi](https://github.com/badlogic/pi-mono) 扩展：根据用户提供的**显式映射**，从 [models.dev](https://models.dev) 或独立的 Codex 规范目录取得自定义模型元数据，并在 Pi 启动时通过 `pi.registerProvider()` 补全 Provider 配置。
+A [Pi](https://github.com/badlogic/pi-mono) extension that obtains custom model metadata from [models.dev](https://models.dev) or the standalone Codex specification catalog according to explicit mappings supplied by the user, then completes Provider configuration through `pi.registerProvider()` when Pi starts.
 
-适用于使用第三方网关、自建代理或 OpenAI/Anthropic 兼容接口的场景。只需在 Pi 的 `models.json` 中声明连接信息和模型 ID，再在 `auto-models.jsonc` 中明确指定每个模型应采用哪一条 models.dev 元数据。
+It is intended for third-party gateways, self-hosted proxies, and OpenAI/Anthropic-compatible APIs. Declare the connection details and model IDs in Pi's `models.json`, then explicitly specify which models.dev metadata each model should use in `auto-models.jsonc`.
 
-## 特性
+## Features
 
-- 从 models.dev 填充模型名称、上下文窗口、最大输出、推理能力、输入模态和价格。
-- 只接受显式的 `models.dev-provider/models.dev-model` 映射，不进行全局猜测。
-- 映射必须完整覆盖目标 Provider，避免重新注册时静默丢失模型。
-- 保留 `models.json` 中用户明确设置的模型字段。
-- 缓存 models.dev 数据，默认有效期为 24 小时。
-- 支持通过一行代理 URL 配置 HTTP(S) 或 SOCKS/SOCKS5 网络代理，可填写用户名和密码。
-- 下载失败时可回退到结构有效的过期缓存。
-- 使用原子缓存写入，避免进程中断留下半写入文件。
-- 可输出经过凭据脱敏的调试快照。
-- 不修改 `models.json` 或 `auto-models.jsonc`；所有增强只对当前 Pi 运行时生效。
-- 配置、缓存、解析和 Provider 注册均有自动化测试覆盖。
+- Fills in model name, context window, maximum output, reasoning capability, input modalities, and pricing from models.dev.
+- Accepts only explicit `models.dev-provider/models.dev-model` mappings; it never makes global guesses.
+- Requires mappings to completely cover the target Provider, preventing models from silently disappearing during re-registration.
+- Preserves model fields explicitly set by the user in `models.json`.
+- Caches models.dev data with a default lifetime of 24 hours.
+- Supports HTTP(S) or SOCKS/SOCKS5 network proxies configured with a one-line proxy URL, including usernames and passwords.
+- Falls back to structurally valid stale cache data when downloading fails.
+- Uses atomic cache writes so an interrupted process cannot leave a partially written file.
+- Can produce credential-redacted debug snapshots.
+- Does not modify `models.json` or `auto-models.jsonc`; all enhancements apply only to the current Pi runtime.
+- Configuration, caching, parsing, and Provider registration are covered by automated tests.
 
-## 工作原理
+## How it works
 
-Pi 加载扩展时，本扩展会：
+When Pi loads the extension, it:
 
-1. 读取 `~/.pi/agent/models.json`，取得 Provider 的地址、API 类型、凭据、Headers 和模型列表。
-2. 读取 `~/.pi/agent/auto-models.jsonc`，取得代理设置、每个 Pi 模型对应的显式元数据来源和缓存/调试选项。
-3. 检查映射是否完整、是否包含多余模型，以及配置字段类型是否正确。
-4. 按来源静态分派到 models.dev 或 Codex 适配器；仅在首次遇到 models.dev 来源时读取缓存或请求 API。
-5. 仅解析显式选中的来源模型，校验 models.dev 必要字段，并统一为来源无关的元数据与溯源记录。
-6. 由字段映射器一次性构造完整 Pi 模型配置，并合并 `models.json` 中用户明确设置的覆盖值。
-7. 所有来源均成功解析后，通过 `pi.registerProvider()` 在内存中原子注册或覆盖 Provider。
+1. Reads `~/.pi/agent/models.json` to obtain Provider URLs, API types, credentials, headers, and model lists.
+2. Reads `~/.pi/agent/auto-models.jsonc` to obtain proxy settings, the explicit metadata source for each Pi model, and cache/debug options.
+3. Checks that mappings are complete, contain no extra models, and use correctly typed configuration fields.
+4. Statically dispatches each source to the models.dev or Codex adapter; it reads the cache or requests the API only when a models.dev source is first encountered.
+5. Parses only the explicitly selected source models, validates the required models.dev fields, and normalizes them into source-independent metadata and provenance records.
+6. Constructs a complete Pi model configuration in one pass with the field mapper, merging explicit overrides from `models.json`.
+7. After every source is parsed successfully, atomically registers or replaces the Provider in memory through `pi.registerProvider()`.
 
 ```text
 ~/.pi/agent/models.json
           │
-          ├── Provider 地址、API、凭据、模型 ID
+          ├── Provider URL, API, credentials, model IDs
           │
           ▼
-~/.pi/agent/auto-models.jsonc ──► 显式元数据来源
+~/.pi/agent/auto-models.jsonc ──► Explicit metadata sources
           │
-          ├── models.dev 适配器 ──► API / 本地缓存（按需一次）
-          └── Codex 适配器 ───────► 独立规范目录
-          │
-          ▼
-来源无关规范化 + 字段转换 + 用户覆盖
+          ├── models.dev adapter ──► API / local cache (once, on demand)
+          └── Codex adapter ───────► Standalone specification catalog
           │
           ▼
-pi.registerProvider()（仅当前运行时）
+Source-independent normalization + field mapping + user overrides
+          │
+          ▼
+pi.registerProvider() (current runtime only)
 ```
 
-## 要求
+## Requirements
 
-- 已安装 Pi。
-- Node.js 具备原生 `fetch` 支持；建议使用当前 Node.js LTS。
-- 已在 `~/.pi/agent/models.json` 中配置自定义 Provider。
-- 使用 models.dev 来源时，可以访问 models.dev，或者本地已有有效缓存。
-- 如当前网络无法直接访问 models.dev，可在 `auto-models.jsonc` 中配置 HTTP(S) 或 SOCKS/SOCKS5 代理。
+- Pi installed.
+- Node.js with native `fetch` support; the current Node.js LTS is recommended.
+- A custom Provider configured in `~/.pi/agent/models.json`.
+- When using a models.dev source, access to models.dev or a valid local cache.
+- If the current network cannot access models.dev directly, an HTTP(S) or SOCKS/SOCKS5 proxy configured in `auto-models.jsonc`.
 
 > [!IMPORTANT]
-> Pi 扩展以当前用户权限运行。安装任何第三方扩展前都应检查其源码。
+> Pi extensions run with the current user's permissions. Inspect the source of any third-party extension before installing it.
 
-## 安装
+## Installation
 
-### 从 npm 安装
+### Install from npm
 
 ```bash
 pi install npm:pi-autofill-model-metadata
 ```
 
-### 从 GitHub monorepo 安装
+### Install from the GitHub monorepo
 
 ```bash
 pi install git:github.com/peach0x33a/pi-extensions
 pi config
 ```
 
-Git package 会下载整个 monorepo。运行 `pi config` 后，只启用 `packages/autofill-model-metadata/index.ts` 即可。
+The Git package downloads the entire monorepo. After running `pi config`, enable only `packages/autofill-model-metadata/index.ts`.
 
-安装后可查看 Pi 已登记的包：
+To see the packages registered with Pi after installation:
 
 ```bash
 pi list
 ```
 
-### 从本地源码安装
+### Install from local source
 
 ```bash
 git clone https://github.com/peach0x33a/pi-extensions.git
@@ -91,26 +93,26 @@ bun install
 pi install "$PWD/packages/autofill-model-metadata"
 ```
 
-Pi 对本地包只记录路径，不会复制源码。修改本地源码后，重新启动 Pi 或执行 `/reload` 即可加载新版本。
+For local packages, Pi records only the path and does not copy the source. After modifying local source, restart Pi or run `/reload` to load the new version.
 
-### 不安装直接试用
+### Try without installing
 
 ```bash
 pi -e /absolute/path/to/pi-extensions/packages/autofill-model-metadata --list-models
 ```
 
-## 配置
+## Configuration
 
-扩展同时读取两个文件：
+The extension reads two files:
 
-| 文件                            | 作用                                                            |
-| ------------------------------- | --------------------------------------------------------------- |
-| `~/.pi/agent/models.json`       | Pi Provider、连接信息、凭据和模型 ID                            |
-| `~/.pi/agent/auto-models.jsonc` | Pi 模型到 models.dev 或 Codex 模型的显式映射，以及缓存/调试选项 |
+| File                            | Purpose                                                                   |
+| ------------------------------- | ------------------------------------------------------------------------- |
+| `~/.pi/agent/models.json`       | Pi Providers, connection details, credentials, and model IDs              |
+| `~/.pi/agent/auto-models.jsonc` | Explicit Pi-model-to-models.dev or Codex mappings and cache/debug options |
 
-### 1. 配置 `models.json`
+### 1. Configure `models.json`
 
-示例：
+Example:
 
 ```json
 {
@@ -126,9 +128,9 @@ pi -e /absolute/path/to/pi-extensions/packages/autofill-model-metadata --list-mo
 }
 ```
 
-Provider 名称和模型 ID 是本地标识，可以与 models.dev 中的名称不同。`apiKey` 推荐使用环境变量引用，不要把真实密钥提交到版本控制。
+Provider names and model IDs are local identifiers and may differ from their names in models.dev. Using an environment variable reference for `apiKey` is recommended; do not commit a real key to version control.
 
-扩展会读取以下 Provider 字段：
+The extension reads these Provider fields:
 
 - `name`
 - `baseUrl`
@@ -138,7 +140,7 @@ Provider 名称和模型 ID 是本地标识，可以与 models.dev 中的名称�
 - `headers`
 - `models`
 
-`models` 中的条目既可以是字符串，也可以是含 `id` 的对象：
+Entries in `models` can be strings or objects containing an `id`:
 
 ```json
 {
@@ -146,26 +148,26 @@ Provider 名称和模型 ID 是本地标识，可以与 models.dev 中的名称�
     "gpt-main",
     {
       "id": "claude-main",
-      "name": "内部 Claude",
+      "name": "Internal Claude",
       "maxTokens": 8192
     }
   ]
 }
 ```
 
-### 2. 配置 `auto-models.jsonc`
+### 2. Configure `auto-models.jsonc`
 
-创建 `~/.pi/agent/auto-models.jsonc`：
+Create `~/.pi/agent/auto-models.jsonc`:
 
 ```jsonc
 {
-  // 可选；支持 http(s)://、socks:// 和 socks5://，可包含 user:password@
+  // Optional; supports http(s)://, socks://, and socks5://, including user:password@
   "proxy": "socks5://username:password@127.0.0.1:1080",
 
-  // 单位：秒；默认 86400（24 小时）
+  // Unit: seconds; default 86400 (24 hours)
   "cacheTTL": 86400,
 
-  // 可选；默认 ~/.pi/agent/models-dev-cache.json
+  // Optional; default ~/.pi/agent/models-dev-cache.json
   "cachePath": "~/.pi/agent/models-dev-cache.json",
 
   "mapping": {
@@ -177,16 +179,16 @@ Provider 名称和模型 ID 是本地标识，可以与 models.dev 中的名称�
 }
 ```
 
-`proxy` 只代理本扩展对 models.dev API 的请求，不会修改 Pi 其他 Provider 的网络请求。代理地址、用户名和密码全部放在同一行 URL 中；密码包含特殊字符时请按 URL 规则进行百分号编码（例如 `@` 写成 `%40`）。不需要代理时省略该字段。
+`proxy` proxies only this extension's requests to the models.dev API; it does not change network requests from Pi's other Providers. The proxy address, username, and password all go in the same URL line. If the password contains special characters, percent-encode them according to URL rules (for example, write `@` as `%40`). Omit this field when no proxy is needed.
 
-映射结构为：
+The mapping structure is:
 
 ```text
-Pi Provider 名称
-  └── Pi 模型 ID: 元数据源/模型 ID
+Pi Provider name
+  └── Pi model ID: metadata-source/model ID
 ```
 
-例如：
+For example:
 
 ```jsonc
 {
@@ -199,9 +201,9 @@ Pi Provider 名称
 }
 ```
 
-models.dev 来源可以在 <https://models.dev> 或 <https://models.dev/api.json> 中查询。
+models.dev sources can be looked up at <https://models.dev> or <https://models.dev/api.json>.
 
-对于 models.dev 没有收录的 Codex GPT 模型，可以直接使用 `codex/<model-id>`：
+For Codex GPT models not listed by models.dev, use `codex/<model-id>` directly:
 
 ```jsonc
 {
@@ -213,97 +215,99 @@ models.dev 来源可以在 <https://models.dev> 或 <https://models.dev/api.json
 }
 ```
 
-Codex 来源来自独立的 `pi-codex-gpt-metadata` 规范目录包。该包只维护纯数据目录，不注册 Pi Provider；本扩展的 Codex 适配器负责克隆并规范化目录值。如果所有映射都以 `codex/` 开头，初始化时不会取得或下载 models.dev 数据。`pi-autofill-model-metadata` 不依赖 `pi-gpt-enhance`，单独安装时 models.dev 和 Codex 元数据填充均可使用。
+The Codex source comes from the standalone `pi-codex-gpt-metadata` specification catalog package. That package maintains only a data catalog and does not register a Pi Provider; this extension's Codex adapter clones and normalizes its catalog values. If every mapping starts with `codex/`, initialization does not retrieve or download models.dev data. `pi-autofill-model-metadata` does not depend on `pi-gpt-enhance`; models.dev and Codex metadata filling both work when installed on their own.
 
-如需 OpenAI Responses 服务端压缩，可另外安装 [`pi-gpt-enhance`](../gpt-enhance)。两个扩展分别注册模型元数据和请求流，Pi 会合并 Provider 配置，安装及加载顺序不影响最终结果。
+`pi-codex-gpt-metadata` intentionally does not appear in the Pi package gallery because it is a regular npm dependency, not an installable Pi extension: it has no `pi.extensions` entry point and is not tagged with the `pi-package` keyword. Search for and install `pi-autofill-model-metadata` in Pi instead; npm installs the Codex catalog automatically through this extension's direct dependency.
 
-## 严格映射策略
+For OpenAI Responses server-side compaction, you may also install [`pi-gpt-enhance`](../gpt-enhance). The two extensions separately register model metadata and request streams. Pi merges the Provider configuration, so installation and load order do not affect the final result.
 
-本扩展采用 fail-closed 策略。对于 `mapping` 中出现的每个 Provider：
+## Strict mapping policy
 
-- `models.json` 中的每个模型都必须有映射。
-- 映射中不能出现 `models.json` 未声明的模型。
-- 每个映射来源都必须能在指定的 models.dev Provider 或共享 Codex 目录内解析。
-- 不会跨 Provider 搜索同名模型。
-- 不会选择“第一个匹配项”：大小写不敏感匹配出现多个候选时，该来源视为解析失败。
-- 被映射的 Provider 及其模型字段必须通过类型校验，校验失败会中止注册。
+This extension uses a fail-closed policy. For every Provider appearing in `mapping`:
 
-如果任一检查失败，本次扩展注册会整体中止，不会提交部分 Provider 配置。这可以避免因为拼写错误、映射缺失或远端数据变化而让部分模型静默消失。
+- Every model in `models.json` must have a mapping.
+- The mapping cannot contain a model not declared in `models.json`.
+- Every mapped source must resolve in the specified models.dev Provider or the shared Codex catalog.
+- It never searches another Provider for a same-named model.
+- It never selects the “first match”: if case-insensitive matching produces multiple candidates, that source is considered unresolved.
+- The mapped Provider and its model fields must pass type validation; validation failure aborts registration.
 
-未写入 `mapping` 的其他 Pi Provider 不受本扩展影响；即使这些 Provider 在 `models.json` 中存在格式问题，也只会被本扩展忽略，不影响已映射 Provider 的注册。
+If any check fails, the extension aborts registration for the entire run and does not commit a partial Provider configuration. This prevents spelling mistakes, missing mappings, or remote data changes from making some models silently disappear.
 
-## 填充字段与覆盖规则
+Other Pi Providers not included in `mapping` are unaffected by this extension. Even if those Providers have malformed data in `models.json`, this extension ignores them and they do not affect registration of mapped Providers.
 
-扩展从 models.dev 或共享 Codex 目录填充：
+## Filled fields and override rules
 
-| models.dev         | Pi                                |
-| ------------------ | --------------------------------- |
-| `name`             | `name`                            |
-| `limit.context`    | `contextWindow`                   |
-| `limit.output`     | `maxTokens`                       |
-| `reasoning`        | `reasoning`                       |
-| `modalities.input` | `input`，仅保留 `text` 和 `image` |
-| `cost.input`       | `cost.input`                      |
-| `cost.output`      | `cost.output`                     |
-| `cost.cache_read`  | `cost.cacheRead`                  |
-| `cost.cache_write` | `cost.cacheWrite`                 |
+The extension fills these fields from models.dev or the shared Codex catalog:
 
-models.dev 的 `reasoning_options` 中 `effort` 值会填充 `thinkingLevelMap`：支持的等级映射为同名 Pi 等级，`none` 映射到 `off`，不支持的等级为 `null`（Pi 只显示 `[off]`）。没有 `effort`（仅 `toggle` 或缺失）的模型得到全 `null` map，Pi 不会再用捏造的默认等级列表兜底。
+| models.dev         | Pi                                       |
+| ------------------ | ---------------------------------------- |
+| `name`             | `name`                                   |
+| `limit.context`    | `contextWindow`                          |
+| `limit.output`     | `maxTokens`                              |
+| `reasoning`        | `reasoning`                              |
+| `modalities.input` | `input`, keeping only `text` and `image` |
+| `cost.input`       | `cost.input`                             |
+| `cost.output`      | `cost.output`                            |
+| `cost.cache_read`  | `cost.cacheRead`                         |
+| `cost.cache_write` | `cost.cacheWrite`                        |
 
-Codex 来源还会填充对应模型的 `thinkingLevelMap`、Responses `compat` 能力和分级价格。
+The `effort` values in models.dev's `reasoning_options` populate `thinkingLevelMap`: supported levels map to Pi levels with the same names, `none` maps to `off`, and unsupported levels become `null` (Pi displays only `[off]`). A model without `effort` (only `toggle` or missing) receives an all-`null` map; Pi no longer falls back to a fabricated default level list.
 
-如果 `models.json` 的模型对象明确设置了以下字段，用户值将覆盖 models.dev 的默认值：
+The Codex source also fills the corresponding model's `thinkingLevelMap`, Responses `compat` capabilities, and tiered pricing.
+
+If a model object in `models.json` explicitly sets any of the following fields, the user's value overrides the models.dev default:
 
 - `name`
 - `contextWindow`
 - `maxTokens`
 - `reasoning`
 - `input`
-- `cost` 中的单独字段
+- Individual fields in `cost`
 - `api`
 - `baseUrl`
 - `headers`
 - `compat`
 - `thinkingLevelMap`
 
-因此可以使用 models.dev 作为默认元数据来源，同时针对代理服务的真实能力进行修正。
+This lets you use models.dev as the default metadata source while correcting values for the actual capabilities of a proxy service.
 
-用户覆盖值在加载时会进行类型校验（例如 `maxTokens` 必须是正数、`cost` 字段必须是非负数、`input` 只能包含 `text`/`image`）。类型不合法时，该 Provider 会被标记为无效；若它同时被映射，注册会整体中止并输出原因。
+User overrides are type-checked while loading (for example, `maxTokens` must be a positive number, `cost` fields must be non-negative, and `input` may contain only `text`/`image`). If a type is invalid, the Provider is marked invalid; if it is also mapped, registration aborts for the entire run and reports the reason.
 
-## 缓存
+## Cache
 
-默认缓存文件：
+Default cache file:
 
 ```text
 ~/.pi/agent/models-dev-cache.json
 ```
 
-默认有效期：
+Default lifetime:
 
 ```text
-86400 秒（24 小时）
+86400 seconds (24 hours)
 ```
 
-行为：
+Behavior:
 
-1. 缓存仍然新鲜时，不访问网络。
-2. 缓存过期或不存在时，从 models.dev 下载最新数据；配置了 `proxy` 时，该请求通过指定代理发出。
-3. 下载成功后，使用临时文件和原子重命名更新缓存。
-4. 下载失败且存在结构有效的过期缓存时，使用过期缓存并打印警告。
-5. 下载失败且没有有效缓存时，中止注册。
+1. A fresh cache is used without accessing the network.
+2. When the cache is expired or absent, the extension downloads current data from models.dev; when `proxy` is configured, the request uses the specified proxy.
+3. After a successful download, it updates the cache with a temporary file and an atomic rename.
+4. If downloading fails and structurally valid stale cache data exists, it uses the stale cache and prints a warning.
+5. If downloading fails and no valid cache exists, it aborts registration.
 
-强制刷新可删除缓存后重新运行 Pi：
+To force a refresh, delete the cache and run Pi again:
 
 ```bash
 rm ~/.pi/agent/models-dev-cache.json
 pi --list-models
 ```
 
-也可以将 `cacheTTL` 设置为 `0`，使每次加载都尝试刷新；网络失败时仍会回退到有效旧缓存。
+You can also set `cacheTTL` to `0` to attempt a refresh on every load; network failures still fall back to valid old cache data.
 
-## 调试输出
+## Debug output
 
-在 `auto-models.jsonc` 中启用：
+Enable it in `auto-models.jsonc`:
 
 ```jsonc
 {
@@ -320,146 +324,146 @@ pi --list-models
 }
 ```
 
-选项：
+Options:
 
-| 选项             |                             默认值 | 说明                                                 |
-| ---------------- | ---------------------------------: | ---------------------------------------------------- |
-| `debug.enabled`  |                            `false` | 是否生成调试文件                                     |
-| `debug.dumpPath` | `~/.pi/agent/expanded-models.json` | 输出路径，支持 `~/`                                  |
-| `debug.diffOnly` |                             `true` | 只输出发生变化的 Provider；设为 `false` 输出完整快照 |
+| Option           | Default value                      | Description                                                       |
+| ---------------- | ---------------------------------- | ----------------------------------------------------------------- |
+| `debug.enabled`  | `false`                            | Whether to generate a debug file                                  |
+| `debug.dumpPath` | `~/.pi/agent/expanded-models.json` | Output path; supports `~/`                                        |
+| `debug.diffOnly` | `true`                             | Output only changed Providers; set to `false` for a full snapshot |
 
-调试输出包含：
+Debug output includes:
 
-- 生成时间；
-- models.dev 缓存年龄；
-- 已填充和失败的模型摘要，含每个模型来自 models.dev 的字段（`filledFields`）与被用户覆盖的字段（`overriddenFields`）；
-- Provider 差异或最终快照。
+- Generation time;
+- models.dev cache age;
+- a summary of filled and failed models, including fields from models.dev for each model (`filledFields`) and fields overridden by the user (`overriddenFields`);
+- Provider differences or the final snapshot.
 
-Provider API Key、Provider Headers 和模型级 Headers 会被替换为 `<redacted>`。调试文件仍可能包含内部 Provider 地址、模型名称等信息，请勿在未检查内容前公开提交。
+Provider API keys, Provider headers, and model-level headers are replaced with `<redacted>`. Debug files may still contain internal Provider URLs, model names, and other information. Do not commit them publicly without inspecting their contents.
 
-## 验证安装
+## Verify the installation
 
-运行：
+Run:
 
 ```bash
 pi --list-models
 ```
 
-扩展正常初始化时保持静默，避免在 subagent、SDK 会话或其他资源重载场景中绕过 Pi 的渲染层输出到终端。验证时请直接检查模型列表：模型的上下文窗口、最大输出、推理和图像能力应使用补全后的数据。
+When the extension initializes normally, it stays quiet so that it does not bypass Pi's rendering layer by writing to the terminal in subagent, SDK-session, or other resource-reload scenarios. During verification, inspect the model list directly: the models' context windows, maximum outputs, reasoning, and image capabilities should use the completed data.
 
-只有配置无效、映射无法解析、下载失败且无可用缓存等异常情况才会写入错误或警告。
+Only exceptional conditions such as invalid configuration, an unresolvable mapping, or a failed download with no usable cache write errors or warnings.
 
-## 常见错误与排查
+## Common errors and troubleshooting
 
-### 找不到配置文件
+### Configuration file not found
 
-扩展未找到映射文件时会静默跳过注册（视为未启用）。确认文件位于：
+If the extension cannot find the mapping file, it silently skips registration (it is treated as disabled). Confirm that the file is located at:
 
 ```text
 ~/.pi/agent/auto-models.jsonc
 ```
 
-如果映射文件存在但 `models.json` 缺失或无法解析，会输出：
+If the mapping file exists but `models.json` is missing or cannot be parsed, it prints:
 
 ```text
 auto-models.jsonc is configured but models.json could not be loaded; registration skipped
 ```
 
-此时请检查 `~/.pi/agent/models.json` 是否存在且为合法 JSON。
+Check that `~/.pi/agent/models.json` exists and is valid JSON.
 
-### 映射的 Provider 校验失败
+### Mapped Provider validation failed
 
 ```text
 Mapped provider "my-proxy" is invalid in models.json: providers.my-proxy.models[0].maxTokens must be a finite positive number
 ```
 
-按提示修正 `models.json` 中对应 Provider 的字段类型。未被映射的 Provider 即使校验失败也不会影响注册。
+Following the message, correct the field type in the corresponding Provider in `models.json`. A validation failure in an unmapped Provider does not affect registration.
 
-### 缺少显式映射
+### Explicit mapping missing
 
 ```text
 Missing explicit mapping for my-proxy/model-id
 ```
 
-为 `models.json` 中该 Provider 的每个模型补充映射。目标 Provider 必须完整映射，不能只映射其中一部分。
+Add a mapping for every model in that Provider in `models.json`. The target Provider must be mapped completely; mapping only part of it is not allowed.
 
-### 映射了不存在的本地模型
+### A local model that does not exist was mapped
 
 ```text
 my-proxy/model-id is mapped but absent from models.json
 ```
 
-删除多余映射，或在 `models.json` 的对应 Provider 中声明该模型。
+Remove the extra mapping, or declare the model in the corresponding Provider in `models.json`.
 
-### models.dev Provider 或模型不存在
+### models.dev Provider or model not found
 
 ```text
 Source provider "..." not found
 Source model "..." not found
 ```
 
-检查映射右侧是否使用 models.dev 的真实 Provider ID 和模型 ID。扩展不会跨 Provider 猜测来源。
+Check that the right side of the mapping uses the real Provider ID and model ID from models.dev. The extension does not guess across Providers.
 
-### models.dev 数据加载失败
+### Failed to load models.dev data
 
 ```text
 Failed to load models.dev data: ...
 ```
 
-检查网络连接、`proxy` URL（必须是 `http://`、`https://`、`socks://` 或 `socks5://`）和缓存文件。若缓存损坏，可删除：
+Check the network connection, the `proxy` URL (it must use `http://`, `https://`, `socks://`, or `socks5://`), and the cache file. If the cache is corrupted, delete it:
 
 ```bash
 rm ~/.pi/agent/models-dev-cache.json
 ```
 
-然后重新运行 Pi。
+Then run Pi again.
 
-### 修改配置后没有变化
+### Changes did not appear after editing configuration
 
-重新启动 Pi，或在交互会话中执行：
+Restart Pi, or run this in an interactive session:
 
 ```text
 /reload
 ```
 
-扩展不会把补全结果写回 `models.json`，因此只检查文件内容无法看到运行时增强结果；请使用 `pi --list-models` 或 Debug 输出确认。
+The extension does not write completed results back to `models.json`, so checking the file alone cannot show runtime enhancements. Use `pi --list-models` or the debug output to confirm them.
 
-## 更新与卸载
+## Update and uninstall
 
-更新所有已安装扩展：
+Update all installed extensions:
 
 ```bash
 pi update --extensions
 ```
 
-如果使用 npm 安装：
+If installed from npm:
 
 ```bash
 pi remove npm:pi-autofill-model-metadata
 ```
 
-如果使用 GitHub monorepo 安装：
+If installed from the GitHub monorepo:
 
 ```bash
 pi remove git:github.com/peach0x33a/pi-extensions
 ```
 
-如果使用本地路径安装：
+If installed from a local path:
 
 ```bash
 pi remove /absolute/path/to/pi-extensions/packages/autofill-model-metadata
 ```
 
-卸载扩展不会删除以下用户文件：
+Uninstalling the extension does not delete these user files:
 
 - `~/.pi/agent/models.json`
 - `~/.pi/agent/auto-models.jsonc`
 - `~/.pi/agent/models-dev-cache.json`
-- 自定义 Debug 输出文件
+- Custom debug output files
 
-如不再需要，请自行删除。
+Delete them yourself if they are no longer needed.
 
-## 开发
+## Development
 
 ```bash
 git clone https://github.com/peach0x33a/pi-extensions.git
@@ -468,48 +472,48 @@ bun install
 bun run check
 ```
 
-可用命令：
+Available commands:
 
-| 命令                                                     | 说明                         |
-| -------------------------------------------------------- | ---------------------------- |
-| `bun run --filter pi-autofill-model-metadata test`       | 运行 Vitest 测试             |
-| `bun run --filter pi-autofill-model-metadata typecheck`  | 运行 TypeScript 类型检查     |
-| `bun run --filter pi-autofill-model-metadata check`      | 依次运行类型检查和测试       |
-| `pi -e ./packages/autofill-model-metadata --list-models` | 使用当前源码进行真实 Pi 验收 |
+| Command                                                  | Description                                 |
+| -------------------------------------------------------- | ------------------------------------------- |
+| `bun run --filter pi-autofill-model-metadata test`       | Run Vitest tests                            |
+| `bun run --filter pi-autofill-model-metadata typecheck`  | Run the TypeScript type check               |
+| `bun run --filter pi-autofill-model-metadata check`      | Run type checking followed by tests         |
+| `pi -e ./packages/autofill-model-metadata --list-models` | Run real Pi acceptance using current source |
 
-项目模块：
+Project modules:
 
-| 文件                    | 职责                                               |
-| ----------------------- | -------------------------------------------------- |
-| `index.ts`              | 扩展入口、映射覆盖检查、原子 Provider 注册         |
-| `config.ts`             | 读取并验证 Pi 配置和映射配置                       |
-| `cache.ts`              | models.dev 下载、代理、校验、缓存与回退            |
-| `resolver.ts`           | 解析来源、静态分派，并延迟/复用 models.dev 获取    |
-| `models-dev-adapter.ts` | models.dev 选择、校验、推理选项解释和规范化        |
-| `codex-adapter.ts`      | 克隆并规范化独立包中的 Codex 规范目录值            |
-| `field-mapper.ts`       | 完整 Pi 模型构造、用户覆盖、字段溯源与不可变性边界 |
-| `debug.ts`              | 生成脱敏调试快照                                   |
-| `types.ts`              | 来源无关契约、models.dev、配置和 Pi 输入数据类型   |
-| `types-ext.ts`          | 本扩展使用的最小 Pi Provider 类型                  |
-| `util.ts`               | 共享工具（路径展开、日志前缀、类型判定）           |
-| `test/`                 | 单元和集成测试                                     |
+| File                    | Responsibility                                                                              |
+| ----------------------- | ------------------------------------------------------------------------------------------- |
+| `index.ts`              | Extension entry point, mapping coverage checks, atomic Provider registration                |
+| `config.ts`             | Read and validate Pi and mapping configuration                                              |
+| `cache.ts`              | models.dev download, proxy, validation, caching, and fallback                               |
+| `resolver.ts`           | Resolve sources, static dispatch, and lazy/reused models.dev loading                        |
+| `models-dev-adapter.ts` | models.dev selection, validation, reasoning-option interpretation, and normalization        |
+| `codex-adapter.ts`      | Clone and normalize Codex catalog values from the standalone package                        |
+| `field-mapper.ts`       | Complete Pi model construction, user overrides, field provenance, and immutability boundary |
+| `debug.ts`              | Generate redacted debug snapshots                                                           |
+| `types.ts`              | Source-independent contracts, models.dev, configuration, and Pi input data types            |
+| `types-ext.ts`          | Minimal Pi Provider types used by this extension                                            |
+| `util.ts`               | Shared utilities (path expansion, log prefix, and type predicates)                          |
+| `test/`                 | Unit and integration tests                                                                  |
 
-## 设计原则
+## Design principles
 
-- **显式优于猜测：** 同名模型在不同 Provider 下可能具有不同限制、价格或能力。
-- **失败关闭：** 不完整配置不应产生看似成功的部分注册。
-- **用户配置优先：** models.dev 提供默认值，用户可以按代理实际能力覆盖。
-- **不写回配置：** 扩展只注册运行时状态，避免意外修改凭据或用户文件。
-- **外部输入不可信：** 配置、网络响应和缓存均在使用前验证。
+- **Explicit over guessing:** Same-named models can have different limits, prices, or capabilities in different Providers.
+- **Fail closed:** Incomplete configuration must not produce an apparently successful partial registration.
+- **User configuration first:** models.dev supplies defaults, which the user can override to match the proxy's actual capabilities.
+- **Do not write back configuration:** The extension registers runtime state only, avoiding accidental changes to credentials or user files.
+- **External input is untrusted:** Configuration, network responses, and cache data are validated before use.
 
-## 致谢
+## Acknowledgements
 
-本项目的设计和实现参考了 [opencode-auto-model-config](https://github.com/chisaato/opencode-auto-model-config) —— 一个为 OpenCode 提供类似模型元数据自动填充功能的插件。感谢原作者 chisaato 的出色工作与启发。
+This project's design and implementation were inspired by [opencode-auto-model-config](https://github.com/chisaato/opencode-auto-model-config), a plugin that provides similar automatic model metadata filling for OpenCode. Thanks to the original author, chisaato, for the excellent work and inspiration.
 
-## 数据来源
+## Data source
 
-模型元数据来自 [models.dev](https://models.dev)。数据准确性和更新频率由 models.dev 提供；代理服务的实际限制可能不同，应以服务商文档为准，并在 `models.json` 中使用用户覆盖字段进行修正。
+Model metadata comes from [models.dev](https://models.dev). The accuracy and update frequency of the data are provided by models.dev; a proxy service's actual limits may differ. Refer to the service provider's documentation and use user override fields in `models.json` to correct them.
 
-## 许可证
+## License
 
-本项目基于 [MIT 许可证](LICENSE) 发布。
+This project is released under the [MIT License](LICENSE).

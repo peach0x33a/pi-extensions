@@ -1,67 +1,69 @@
+English | [简体中文](README.zh-CN.md)
+
 # pi-gpt-enhance
 
-为 Pi 中使用 OpenAI Responses 协议的 GPT 模型提供一组窄范围 Codex 兼容增强：模型元数据、服务端上下文压缩、Responses `instructions` 提升、Fast mode，以及可选的 `apply_patch` custom tool。
+Provides a focused set of Codex-compatible request enhancements for GPT models using the OpenAI Responses protocol in Pi: server-side context compaction, Responses `instructions` promotion, Fast mode, and an optional `apply_patch` custom tool. Model metadata is intentionally handled by [`pi-autofill-model-metadata`](../autofill-model-metadata) and the standalone [`pi-codex-gpt-metadata`](../codex-gpt-metadata) catalog, not by this extension.
 
-扩展只处理同时满足以下条件的模型：
+The extension only processes models that meet both of these conditions:
 
-- `api` 为 `openai-responses`
-- 模型 ID 以 `gpt-` 或 `openai/gpt-` 开头
+- `api` is `openai-responses`
+- The model ID starts with `gpt-` or `openai/gpt-`
 
-其他 API、Provider 和模型不会被修改。
+Other APIs, providers, and models are not modified.
 
-## 安装
+## Installation
 
-从 npm 安装到 Pi 的用户配置：
+Install from npm into Pi's user configuration:
 
 ```bash
 pi install npm:pi-gpt-enhance
 ```
 
-从本仓库临时运行：
+Run temporarily from this repository:
 
 ```bash
 pi -e ./packages/gpt-enhance
 ```
 
-启动后可运行：
+After startup, run:
 
 ```text
 /gpt-enhance
 ```
 
-查看当前模型和所有增强功能的状态。
+This displays the current model and the status of all enhancements.
 
-## 功能与默认值
+## Features and defaults
 
-| 功能                                            | 配置                                | 默认值     |
-| ----------------------------------------------- | ----------------------------------- | ---------- |
-| 扩展总开关                                      | `enabled`                           | 开启       |
-| 自动服务端压缩与 Responses continuation         | `compression`                       | 开启       |
-| 首个 system/developer 提示提升到 `instructions` | `promoteSystemPromptToInstructions` | 开启       |
-| Footer 状态栏                                   | `statusBar`                         | 开启       |
-| 服务端压缩通知                                  | `notify`                            | 开启       |
-| Codex-compatible `apply_patch`                  | `applyPatch`                        | 关闭       |
-| Fast mode                                       | `/gpt-enhance fast`                 | 按模型关闭 |
+| Feature                                                     | Configuration                       | Default            |
+| ----------------------------------------------------------- | ----------------------------------- | ------------------ |
+| Global extension switch                                     | `enabled`                           | Enabled            |
+| Automatic server-side compaction and Responses continuation | `compression`                       | Enabled            |
+| Promote the first system/developer prompt to `instructions` | `promoteSystemPromptToInstructions` | Enabled            |
+| Footer status bar                                           | `statusBar`                         | Enabled            |
+| Server-side compaction notifications                        | `notify`                            | Enabled            |
+| Codex-compatible `apply_patch`                              | `applyPatch`                        | Disabled           |
+| Fast mode                                                   | `/gpt-enhance fast`                 | Disabled per model |
 
-`applyPatch`、`promoteSystemPromptToInstructions`、`compression` 和 Fast mode 相互独立，但都受全局 `enabled` 开关控制。
+`applyPatch`, `promoteSystemPromptToInstructions`, `compression`, and Fast mode are independent of one another, but all are controlled by the global `enabled` switch.
 
-## 配置
+## Configuration
 
-全局配置文件：
+Global configuration file:
 
 ```text
 ~/.pi/agent/gpt-enhance.json
 ```
 
-项目配置文件：
+Project configuration file:
 
 ```text
 .pi/gpt-enhance.json
 ```
 
-优先级从高到低为：环境变量、项目配置、全局配置、内置默认值。项目配置只覆盖同名字段。
+Precedence, from highest to lowest, is: environment variables, project configuration, global configuration, and built-in defaults. Project configuration only overrides fields that it defines.
 
-完整示例：
+Complete example:
 
 ```json
 {
@@ -75,22 +77,22 @@ pi -e ./packages/gpt-enhance
 }
 ```
 
-### 配置字段
+### Configuration fields
 
-| 字段                                | 类型    | 说明                                                                                                        |
-| ----------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------- |
-| `enabled`                           | boolean | 完全启用或禁用扩展                                                                                          |
-| `compression`                       | boolean | 启用自动服务端上下文压缩和 Responses continuation；关闭后仍可显式运行 `/gpt-enhance compact` 并使用其他增强 |
-| `applyPatch`                        | boolean | 注册 Codex-compatible `apply_patch`；只对 eligible GPT 模型生效                                             |
-| `promoteSystemPromptToInstructions` | boolean | 将首个可提升的 system/developer 字符串提示移动到顶层 `instructions`                                         |
-| `compactThreshold`                  | number  | 直接指定服务端压缩 token 阈值；优先于 `thresholdRatio`                                                      |
-| `thresholdRatio`                    | number  | 按模型上下文窗口计算压缩阈值；默认 `0.9`，最大按 `0.95` 处理                                                |
-| `notify`                            | boolean | 显示服务端压缩相关 TUI 通知                                                                                 |
-| `statusBar`                         | boolean | 在 Pi footer 显示服务端压缩与 Fast 状态；关闭时清除两个状态                                                 |
+| Field                               | Type    | Description                                                                                                                                                                           |
+| ----------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`                           | boolean | Fully enable or disable the extension                                                                                                                                                 |
+| `compression`                       | boolean | Enable automatic server-side context compaction and Responses continuation; when disabled, `/gpt-enhance compact` can still be run explicitly and other enhancements remain available |
+| `applyPatch`                        | boolean | Register the Codex-compatible `apply_patch`; only takes effect for eligible GPT models                                                                                                |
+| `promoteSystemPromptToInstructions` | boolean | Move the first promotable system/developer string prompt to top-level `instructions`                                                                                                  |
+| `compactThreshold`                  | number  | Directly specify the server-side compaction token threshold; takes precedence over `thresholdRatio`                                                                                   |
+| `thresholdRatio`                    | number  | Calculate the compaction threshold from the model context window; defaults to `0.9`, capped at `0.95`                                                                                 |
+| `notify`                            | boolean | Show TUI notifications related to server-side compaction                                                                                                                              |
+| `statusBar`                         | boolean | Show server-side compaction and Fast status in the Pi footer; clears both statuses when disabled                                                                                      |
 
-`promoteSystemPromptToInstructions` 和 `statusBar` 都可以直接写在 JSON 配置文件中。环境变量只用于覆盖：
+`promoteSystemPromptToInstructions` and `statusBar` can both be written directly in the JSON configuration file. Environment variables are only used as overrides:
 
-| 配置字段                            | 环境变量                                               |
+| Configuration field                 | Environment variable                                   |
 | ----------------------------------- | ------------------------------------------------------ |
 | `enabled`                           | `PI_GPT_ENHANCE_ENABLED`                               |
 | `compression`                       | `PI_GPT_ENHANCE_COMPRESSION`                           |
@@ -101,26 +103,25 @@ pi -e ./packages/gpt-enhance
 | `notify`                            | `PI_GPT_ENHANCE_NOTIFY`                                |
 | `statusBar`                         | `PI_GPT_ENHANCE_STATUS_BAR`                            |
 
-布尔环境变量接受 `true/false`、`1/0`、`yes/no` 和 `on/off`。
+Boolean environment variables accept `true/false`, `1/0`, `yes/no`, and `on/off`.
 
-## 命令
+## Commands
 
-| 命令                   | 作用                                                       |
-| ---------------------- | ---------------------------------------------------------- |
-| `/gpt-enhance`         | `/gpt-enhance status` 的别名                               |
-| `/gpt-enhance status`  | 显示当前模型和所有增强功能的状态                           |
-| `/gpt-enhance fast`    | 为当前 Provider/API/模型/base URL 切换 Fast mode           |
-| `/gpt-enhance update`  | 清除当前模型的能力缓存，使下一次请求重新探测               |
-| `/gpt-enhance compact` | 在会话空闲时手动调用 Provider 的 `POST /responses/compact` |
+| Command                | Action                                                                           |
+| ---------------------- | -------------------------------------------------------------------------------- |
+| `/gpt-enhance`         | Alias for `/gpt-enhance status`                                                  |
+| `/gpt-enhance status`  | Show the current model and the status of all enhancements                        |
+| `/gpt-enhance fast`    | Toggle Fast mode for the current provider/API/model/base URL                     |
+| `/gpt-enhance update`  | Clear the current model's capability cache so the next request probes again      |
+| `/gpt-enhance compact` | Manually call the provider's `POST /responses/compact` while the session is idle |
 
-在 `/gpt-enhance` 后输入空格即可获得带说明的子命令补全；继续输入前缀会过滤候选项。
+Enter a space after `/gpt-enhance` to get subcommand completion with descriptions; continuing to type a prefix filters the candidates.
 
-状态命令使用当前 Pi 主题输出对齐面板，例如：
+The status command displays an aligned panel using the current Pi theme, for example:
 
 ```text
 gpt-enhance
   model           misaka-responses/gpt-5.6-sol
-  metadata        on
   server compact  not probed
   fast mode       off
   instructions    on
@@ -128,75 +129,81 @@ gpt-enhance
   status bar      on
 ```
 
-## Footer 状态栏
+## Footer status bar
 
-`statusBar` 默认开启。扩展使用 Pi 的 `ctx.ui.setStatus()`，不会替换默认 footer：
+`statusBar` is enabled by default. The extension uses Pi's `ctx.ui.setStatus()` and does not replace the default footer:
 
-| 显示          | 含义                                         |
-| ------------- | -------------------------------------------- |
-| `COMPACT:?`   | 服务端压缩能力尚未探测                       |
-| `COMPACT:ON`  | Provider 已确认支持服务端压缩                |
-| `COMPACT:OFF` | 配置已关闭服务端压缩，或 Provider 明确不支持 |
-| `FAST`        | 当前模型已启用 Fast mode                     |
+| Display       | Meaning                                                                                             |
+| ------------- | --------------------------------------------------------------------------------------------------- |
+| `COMPACT:?`   | Server-side compaction capability not probed                                                        |
+| `COMPACT:ON`  | The provider has confirmed server-side compaction support                                           |
+| `COMPACT:OFF` | Server-side compaction is disabled in configuration, or the provider explicitly does not support it |
+| `FAST`        | Fast mode is enabled for the current model                                                          |
 
-Pi 会按状态 key 排序，因此 Fast 开启时通常显示为：
+Pi sorts statuses by status key, so when Fast is enabled the display is usually:
 
 ```text
 COMPACT:ON FAST
 ```
 
-当前模型不符合 gating，或 `statusBar` 为 `false` 时，扩展会清除 `gpt-enhance.compression` 和 `gpt-enhance.fast` 两个 footer 状态。`/gpt-enhance status` 命令仍然可用，并会显示 `status bar off`。
+When the current model does not pass gating, or when `statusBar` is `false`, the extension clears the `gpt-enhance.compression` and `gpt-enhance.fast` footer statuses. The `/gpt-enhance status` command remains available and displays `status bar off`.
 
-自定义 footer 只要继续读取 `footerData.getExtensionStatuses()`，就能保留这些状态。
+Custom footers can preserve these statuses by continuing to read `footerData.getExtensionStatuses()`.
 
-## 请求处理顺序
+> [!TIP]
+> We are looking for a polished Pi status bar and a one-click compatibility path for displaying `gpt-enhance` statuses in third-party footers. If you maintain or recommend a suitable status bar, please [open an issue](https://github.com/peach0x33a/pi-extensions/issues).
 
-对于 eligible 模型，每个实际发往 Provider 的请求按以下顺序处理：
+## Request processing order
 
-1. 将首个可提升的 system/developer 字符串提示移动到 `instructions`
-2. 应用 Fast mode 的 `service_tier: "priority"`
-3. 应用服务端压缩或 Responses continuation
-4. 调用最终 Provider `onPayload` hook
+For eligible models, every request actually sent to the provider is processed in this order:
 
-最终 hook 对初始请求、fallback 和 continuation retry 都拥有最终决定权。只有返回 `undefined` 才表示保留当前 payload；`null` 等其他返回值均被视为有效替换。
+1. Move the first promotable system/developer string prompt to `instructions`
+2. Apply Fast mode's `service_tier: "priority"`
+3. Apply server-side compaction or Responses continuation
+4. Call the final provider `onPayload` hook
 
-## 服务端压缩
+The final hook has the last word for the initial request, fallback, and continuation retries. Only returning `undefined` means that the current payload is retained; all other return values, including `null`, are treated as valid replacements.
 
-正常 Responses 请求仍由 Pi 内置实现发送。扩展只在请求边界补充 [OpenAI Compaction](https://developers.openai.com/api/docs/guides/compaction) 所需行为：
+## Server-side compaction
 
-1. 首个 eligible 请求加入 `store: true` 和 `context_management`，压缩阈值默认为上下文窗口的 90%。
-2. Provider 接受增强请求后，扩展缓存服务端压缩支持状态；后续请求在可用时使用 `previous_response_id` 和增量 input。
-3. Provider 明确拒绝 `previous_response_id` 时，当前请求改用完整本地 input 重试，并缓存不支持，防止后续重复发送已知会失败的参数。
-4. 只有服务端压缩链能够安全延续时，扩展才接管 Pi 的本地压缩；不满足条件时恢复 Pi 原生请求和本地压缩。
-5. Provider 拒绝增强参数或发生可恢复网络错误时，扩展维持内部响应链不变量，再使用无增强 payload 重试。
-6. 模型、会话或分支发生变化时清理响应链状态，避免跨 Provider 污染；恢复会话时跳过 `error` 和 `aborted` 响应。
+Normal Responses requests are still sent by Pi's built-in implementation. The extension only adds the behavior required by [OpenAI Compaction](https://developers.openai.com/api/docs/guides/compaction) at the request boundary:
 
-当服务端实际返回 `compaction` 或 `compaction_summary` 时，扩展只针对该 item 显示一次通知，并在下一次 Pi 压缩生命周期写入服务端压缩标记，避免旧 token 估算反复触发本地压缩。
+1. The first eligible request adds `store: true` and `context_management`; the compaction threshold defaults to 90% of the context window.
+2. After the provider accepts the enhanced request, the extension caches server-side compaction support; subsequent requests use `previous_response_id` and incremental input when available.
+3. When the provider explicitly rejects `previous_response_id`, the current request retries with the complete local input and caches the lack of support, preventing repeated transmission of a known-to-fail parameter.
+4. The extension only takes over Pi's local compaction when the server-side compaction chain can be continued safely; otherwise it restores Pi's native request and local compaction.
+5. When the provider rejects enhancement parameters or a recoverable network error occurs, the extension preserves its internal response-chain invariants and retries with an unenhanced payload.
+6. Response-chain state is cleared when the model, session, or branch changes to prevent cross-provider contamination; when restoring a session, `error` and `aborted` responses are skipped.
 
-> 服务端压缩会设置 `store: true`。请求内容将遵循 OpenAI Responses 的存储策略；代理 Provider 是否遵循相同策略取决于该 Provider。
+When the server actually returns `compaction` or `compaction_summary`, the extension shows one notification for that item and writes the server-side compaction marker during the next Pi compaction lifecycle, preventing old token estimates from repeatedly triggering local compaction.
 
-### 手动压缩
+> [!WARNING]
+> Server-side compaction is still experimental and currently has known issues. Do not rely on it as the only protection against context overflow. Keep Pi's native local-compaction fallback available, and please report reproducible failures in [Issues](https://github.com/peach0x33a/pi-extensions/issues).
 
-`/gpt-enhance compact` 只在会话空闲且模型 eligible 时运行。它会：
+Server-side compaction sets `store: true`. Request content therefore follows the OpenAI Responses storage policy; whether a proxy provider follows the same policy depends on that provider.
 
-- 优先使用已有 Responses `responseId` 和 `previous_response_id`
-- 在 Provider 明确拒绝 continuation 时，以 Pi 当前有效会话 input 重试
-- 遵守最近的 Pi compaction 边界，不重新发送已压缩的旧历史
-- 使用与正常请求相同的 `instructions` 提升逻辑
+### Manual compaction
 
-命令成功后不会创建 Pi 本地 `[compaction]` 会话条目。失败时只显示错误，不会隐式执行 Pi 本地压缩，也不会破坏当前服务端响应链。
+`/gpt-enhance compact` only runs while the session is idle and the model is eligible. It:
 
-`/gpt-enhance update` 只清除能力缓存，不发送模型请求，也不会触发压缩。
+- Prefers the existing Responses `responseId` and `previous_response_id`
+- Retries with Pi's current valid session input when the provider explicitly rejects continuation
+- Respects the most recent Pi compaction boundary and does not resend already-compacted history
+- Uses the same `instructions` promotion logic as normal requests
+
+A successful command does not create a local `[compaction]` session entry in Pi. On failure, it only displays the error; it does not implicitly perform Pi local compaction or corrupt the current server-side response chain.
+
+`/gpt-enhance update` only clears the capability cache. It does not send a model request or trigger compaction.
 
 ## Fast mode
 
-`/gpt-enhance fast` 按以下模型身份保存偏好：
+`/gpt-enhance fast` stores preferences by this model identity:
 
 ```text
 provider + api + model id + baseUrl
 ```
 
-启用后，最终 OpenAI Responses 请求携带：
+When enabled, the final OpenAI Responses request carries:
 
 ```json
 {
@@ -204,40 +211,40 @@ provider + api + model id + baseUrl
 }
 ```
 
-Fast mode 与 `compression` 独立。关闭 Fast 时，扩展不会移除调用方已经设置的 `service_tier`。
+Fast mode is independent of `compression`. When Fast is disabled, the extension does not remove a `service_tier` already set by the caller.
 
-偏好保存在：
+Preferences are stored in:
 
 ```text
 ~/.pi/agent/gpt-enhance-preferences.json
 ```
 
-写入过程使用跨进程锁和原子 rename。文件缺失或无效时按 Fast 关闭处理。测试可通过 `PI_GPT_ENHANCE_PREFERENCES_FILE` 指定隔离路径。
+Writes use an inter-process lock and an atomic rename. A missing or invalid file is treated as Fast being disabled. Tests can use `PI_GPT_ENHANCE_PREFERENCES_FILE` to specify an isolated path.
 
-第三方 Provider 若在响应中省略 `service_tier`，Pi 可能无法计算 priority multiplier；请求仍会携带 priority。
+If a third-party provider omits `service_tier` from its response, Pi may be unable to calculate the priority multiplier; the request will still carry priority.
 
-## `instructions` 提升
+## `instructions` promotion
 
-默认情况下，扩展会检查 Responses payload 的第一个 input 项：
+By default, the extension examines the first input item in the Responses payload:
 
-- role 必须为 `developer` 或 `system`
-- content 必须为非空字符串
-- 顶层不能已有非空 `instructions`
+- Its role must be `developer` or `system`
+- Its content must be a non-empty string
+- The top level must not already contain non-empty `instructions`
 
-满足条件时，该项会从 input 中移除，并将原字符串移动到顶层 `instructions`。扩展不会复制提示，也不会扫描后续项。
+When these conditions are met, the item is removed from input and the original string is moved to top-level `instructions`. The extension does not duplicate the prompt or scan subsequent items.
 
-以下情况保持原样：
+The payload is left unchanged when:
 
-- 顶层已有非空 `instructions`
-- 第一项不是 system/developer
-- content 为结构化数组或其他非字符串值
-- `promoteSystemPromptToInstructions` 为 `false`
+- Top-level `instructions` is already non-empty
+- The first item is not system/developer
+- Content is a structured array or another non-string value
+- `promoteSystemPromptToInstructions` is `false`
 
-该规则覆盖正常请求、手动压缩、continuation fallback 和公开的 `compactResponseChain()` API。
+This rule applies to normal requests, manual compaction, continuation fallback, and the public `compactResponseChain()` API.
 
-## 可选 `apply_patch`
+## Optional `apply_patch`
 
-将以下配置写入全局或项目 `gpt-enhance.json`：
+Write the following configuration to the global or project `gpt-enhance.json`:
 
 ```json
 {
@@ -245,63 +252,54 @@ Fast mode 与 `compression` 独立。关闭 Fast 时，扩展不会移除调用�
 }
 ```
 
-启用后，扩展只在 eligible 模型下注册 Codex-compatible `apply_patch` custom tool。它支持：
+When enabled, the extension registers the Codex-compatible `apply_patch` custom tool only for eligible models. It supports:
 
-- Add、Delete、Update 和 Move
-- 多文件与多 chunk patch
-- `@@` context anchor 和 `*** End of File`
-- Codex 风格的 exact、尾部空白、trim 和 Unicode 匹配回退
-- 写入前的完整确定性预检
-- Pi 文件 mutation queue 下的多路径稳定加锁
+- Add, Delete, Update, and Move
+- Multi-file and multi-chunk patches
+- `@@` context anchors and `*** End of File`
+- Codex-style exact, trailing-whitespace, trim, and Unicode matching fallbacks
+- A complete deterministic preflight before writing
+- Stable multi-path locking under Pi's file mutation queue
 
-相对路径从当前请求的 `ctx.cwd` 解析。已有其他扩展提供同名工具时，外部工具始终优先；本扩展不会覆盖、停用或管理它。模型切换或其他扩展改写 active tools 后，本扩展也只管理自己注册的工具实例。
+Relative paths are resolved from the current request's `ctx.cwd`. When another extension provides a tool with the same name, the external tool always takes precedence; this extension does not override, disable, or manage it. When the model changes or another extension rewrites the active tools, this extension manages only the tool instance it registered.
 
-此功能只实现文件 patch，不包含 Codex runtime 的 shell、`exec_command`、PTY、sandbox、审批、MCP、远程执行或进度协议。工具使用当前 Pi 进程的文件权限。
+This feature implements file patches only. It does not include the Codex runtime's shell, `exec_command`, PTY, sandbox, approval, MCP, remote execution, or progress protocols. The tool uses the current Pi process's file permissions.
 
-## Codex 模型元数据
+## Model metadata is provided separately
 
-模型目录由依赖包 `pi-codex-gpt-metadata` 提供，数据来自 OpenAI Codex CLI 的 `codex-rs/models-manager/models.json` 和 `ModelInfo::auto_compact_token_limit()`。当前元数据核对的上游提交为 [`fa5d5ae`](https://github.com/openai/codex/commit/fa5d5ae047d1891a2f816c22d9ed926a0728ba47)。
+`pi-gpt-enhance` does **not** register, fill, or own model metadata. Metadata support is deliberately split into:
 
-当前目录包括：
+- [`pi-autofill-model-metadata`](../autofill-model-metadata), the Pi extension that registers and fills model metadata for custom providers
+- [`pi-codex-gpt-metadata`](../codex-gpt-metadata), the standalone Codex catalog consumed by autofill; it has no Pi extension entry point and does not depend on `pi-gpt-enhance`
 
-- `gpt-5.2`
-- `gpt-5.4`
-- `gpt-5.4-mini`
-- `gpt-5.5`
-- `gpt-5.6-luna`
-- `gpt-5.6-sol`
-- `gpt-5.6-terra`
-
-目录中的 GPT 模型有效上下文窗口为 `272000`，默认 90% 压缩阈值为 `244800`，输出上限为 `128000`。reasoning 等级按模型能力映射到 Pi 当前支持的等级。未知 `gpt-*` 仍可进行能力探测，但扩展不会为它凭空生成模型元数据。
-
-### 与 `pi-autofill-model-metadata` 配合
-
-`pi-autofill-model-metadata` 可以使用 `codex/<model-id>` 数据源：
+Configure Codex-backed metadata through autofill's `codex/<model-id>` source:
 
 ```jsonc
 {
   "mapping": {
     "my-responses-provider": {
-      "gpt-5.6-sol": "codex/gpt-5.6-sol",
+      "gpt-5.6-sol[1m]": "codex/gpt-5.6-sol[1m]",
     },
   },
 }
 ```
 
-两个扩展没有加载顺序依赖：autofill 注册模型元数据，gpt-enhance 注册增强请求流，Pi 会合并两部分 Provider 配置。`~/.pi/agent/models.json` 中显式设置的模型字段仍具有最高优先级。
+The two Pi extensions have no load-order dependency: autofill registers model metadata, while gpt-enhance registers only the enhanced Responses request flow. Pi merges both provider registrations. Model fields explicitly set in `~/.pi/agent/models.json` still have the highest priority.
 
-## 本地状态文件
+This extension gates request enhancements by API and model-ID prefix rather than by catalog membership, so metadata catalog updates remain independent from `pi-gpt-enhance` releases.
 
-| 文件                                        | 内容                                         |
-| ------------------------------------------- | -------------------------------------------- |
-| `~/.pi/agent/gpt-enhance.json`              | 用户级配置                                   |
-| `.pi/gpt-enhance.json`                      | 项目级配置                                   |
-| `~/.pi/agent/gpt-enhance-capabilities.json` | 按 Provider/API/模型/base URL 隔离的能力缓存 |
-| `~/.pi/agent/gpt-enhance-preferences.json`  | 按模型隔离的 Fast 偏好                       |
+## Local state files
 
-能力缓存不包含 API key、请求内容或响应内容。
+| File                                        | Contents                                                 |
+| ------------------------------------------- | -------------------------------------------------------- |
+| `~/.pi/agent/gpt-enhance.json`              | User-level configuration                                 |
+| `.pi/gpt-enhance.json`                      | Project-level configuration                              |
+| `~/.pi/agent/gpt-enhance-capabilities.json` | Capability cache isolated by provider/API/model/base URL |
+| `~/.pi/agent/gpt-enhance-preferences.json`  | Fast preferences isolated by model                       |
 
-## 开发验证
+The capability cache contains no API keys, request content, or response content.
+
+## Development verification
 
 ```bash
 bun run --filter pi-gpt-enhance typecheck
@@ -309,23 +307,23 @@ bun run --filter pi-gpt-enhance test
 pi -e ./packages/gpt-enhance
 ```
 
-仓库级验证：
+Repository-level verification:
 
 ```bash
 bun run check
 npm pack --dry-run --json --workspace pi-gpt-enhance
 ```
 
-## 来源与许可
+## Sources and license
 
-模型目录、上下文窗口、reasoning 等级和自动压缩阈值逻辑参考 [OpenAI Codex CLI](https://github.com/openai/codex)。服务端能力探测使用 OpenAI Responses 的 `context_management` 参数。
+Server-side capability probing uses the OpenAI Responses `context_management` parameter. Codex model catalog data is maintained separately in [`pi-codex-gpt-metadata`](../codex-gpt-metadata) and registered by [`pi-autofill-model-metadata`](../autofill-model-metadata).
 
-`src/apply-patch.ts` 和 `src/apply-patch-tool.ts` 中包含经修改的 Codex 派生实现，按 Apache-2.0 提供并保留 `Copyright 2025 OpenAI` 归属。其余本包原创代码按 MIT 提供。包级许可证声明为 `(MIT AND Apache-2.0)`。
+`src/apply-patch.ts` and `src/apply-patch-tool.ts` contain modified Codex-derived implementations provided under Apache-2.0 with the `Copyright 2025 OpenAI` attribution retained. The remaining original code in this package is provided under MIT. The package-level license declaration is `(MIT AND Apache-2.0)`.
 
-发布包包含：
+The published package includes:
 
 - `LICENSE`
 - `LICENSES/Apache-2.0.txt`
 - `NOTICE`
 
-本扩展不是 OpenAI Codex 官方产品，也不代表 OpenAI 背书。
+This extension is not an official OpenAI Codex product and is not endorsed by OpenAI.

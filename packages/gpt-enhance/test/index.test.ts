@@ -33,14 +33,10 @@ import {
   recordPreviousResponseIdCapability,
   recordResponsesCapability,
 } from "../src/capabilities";
-import { codexSourceModel, isEligibleGptModelId } from "../src/metadata";
 import { loadConfig } from "../src/config";
 import { promoteSystemPromptToInstructions } from "../src/instructions";
-import gptEnhance, { enhanceConfiguredModel } from "../src/index";
-
-const AUTOFILL_REGISTERED_PROVIDERS = Symbol.for(
-  "pi-extensions.autofill-model-metadata.registered-providers",
-);
+import gptEnhance from "../src/index";
+import { isEligibleGptModelId } from "../src/model-eligibility";
 const testDirectory = mkdtempSync(join(tmpdir(), "pi-gpt-enhance-index-"));
 const capabilityPath = join(testDirectory, "capabilities.json");
 const preferencePath = join(testDirectory, "preferences.json");
@@ -102,7 +98,6 @@ afterEach(() => {
   mocks.stream.mockClear();
   mocks.genericStream.mockClear();
   mocks.modelsConfig = undefined;
-  delete (globalThis as Record<symbol, unknown>)[AUTOFILL_REGISTERED_PROVIDERS];
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -205,49 +200,11 @@ describe("Instructions promotion", () => {
   });
 });
 
-describe("Codex metadata", () => {
-  it("resolves codex sources and accepted GPT aliases", () => {
+describe("Model eligibility", () => {
+  it("accepts GPT model IDs without depending on a metadata catalog", () => {
+    expect(isEligibleGptModelId("gpt-5.6-sol[1m]")).toBe(true);
     expect(isEligibleGptModelId("openai/gpt-5.6-sol")).toBe(true);
     expect(isEligibleGptModelId("anthropic/claude")).toBe(false);
-    const sol = codexSourceModel("codex/gpt-5.6-sol");
-    expect(sol).toMatchObject({
-      contextWindow: 272000,
-      compactThreshold: 244800,
-      defaultReasoningLevel: "low",
-      thinkingLevelMap: { max: "max" },
-    });
-    expect(sol?.thinkingLevelMap).not.toHaveProperty("ultra");
-  });
-
-  it("preserves complete non-GPT metadata without modification", () => {
-    const nonGpt = {
-      id: "claude-custom",
-      name: "Claude Custom",
-      reasoning: true,
-      input: ["text"],
-      cost: { input: 9, output: 10, cacheRead: 1, cacheWrite: 2 },
-      contextWindow: 123456,
-      maxTokens: 7890,
-      compat: { custom: true },
-    };
-    expect(enhanceConfiguredModel(nonGpt)).toBe(nonGpt);
-    expect(enhanceConfiguredModel("claude-custom")).toBeUndefined();
-  });
-
-  it("fills only missing GPT metadata and keeps user overrides", () => {
-    expect(
-      enhanceConfiguredModel({
-        id: "gpt-5.6-sol",
-        contextWindow: 300000,
-        cost: { input: 99 },
-      }),
-    ).toMatchObject({
-      id: "gpt-5.6-sol",
-      name: "GPT-5.6 Sol",
-      contextWindow: 300000,
-      maxTokens: 128000,
-      cost: { input: 99, output: 30, cacheRead: 0.5, cacheWrite: 6.25 },
-    });
   });
 });
 
@@ -298,7 +255,7 @@ describe("Provider composition", () => {
     expect(activeTools).toContain("apply_patch");
   });
 
-  it("registers metadata and the enhanced stream when used alone", async () => {
+  it("registers only the enhanced stream and leaves model metadata to autofill", async () => {
     vi.stubEnv("PI_GPT_ENHANCE_ENABLED", "true");
     mocks.modelsConfig = {
       providers: {
@@ -309,32 +266,6 @@ describe("Provider composition", () => {
         },
       },
     };
-    const registrations: Array<{ name: string; config: Record<string, unknown> }> = [];
-
-    await gptEnhance(fakePi((name, config) => registrations.push({ name, config })));
-
-    expect(registrations.find(({ name }) => name === "proxy")?.config).toMatchObject({
-      api: "openai-responses",
-      streamSimple: streamGptEnhancedResponses,
-      models: [expect.objectContaining({ id: "gpt-5.6-sol", contextWindow: 272000 })],
-    });
-  });
-
-  it("adds only the enhanced stream when autofill already owns the models", async () => {
-    vi.stubEnv("PI_GPT_ENHANCE_ENABLED", "true");
-    mocks.modelsConfig = {
-      providers: {
-        proxy: {
-          api: "openai-responses",
-          baseUrl: "https://example.com/v1",
-          models: ["gpt-5.6-sol"],
-        },
-      },
-    };
-    (globalThis as Record<symbol, unknown>)[AUTOFILL_REGISTERED_PROVIDERS] = new Set([
-      "openai",
-      "proxy",
-    ]);
     const registrations: Array<{ name: string; config: Record<string, unknown> }> = [];
 
     await gptEnhance(fakePi((name, config) => registrations.push({ name, config })));
@@ -494,7 +425,6 @@ describe("Commands", () => {
       [
         "gpt-enhance",
         "  model           proxy/gpt-5.6-sol",
-        "  metadata        on",
         "  server compact  not probed",
         "  fast mode       off",
         "  instructions    on",
@@ -526,7 +456,6 @@ describe("Commands", () => {
       [
         "gpt-enhance",
         "  model           proxy/gpt-5.6-sol",
-        "  metadata        on",
         "  server compact  unsupported",
         "  fast mode       off",
         "  instructions    on",

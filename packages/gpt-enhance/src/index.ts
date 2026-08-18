@@ -2,7 +2,6 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { ModelCost } from "@earendil-works/pi-ai";
 import { loadConfig } from "./config.js";
 import {
   clearStatusBar,
@@ -14,12 +13,8 @@ import {
 import { registerApplyPatchSupport } from "./apply-patch-tool.js";
 import { compactionLifecycle } from "./lifecycle.js";
 import { effectiveBranchMessages, manualCompaction } from "./manual-compaction.js";
-import { isEligibleGptModelId, resolveCodexModel } from "./metadata.js";
+import { isEligibleGptModelId } from "./model-eligibility.js";
 import { streamGptEnhancedResponses } from "./stream.js";
-
-const AUTOFILL_REGISTERED_PROVIDERS = Symbol.for(
-  "pi-extensions.autofill-model-metadata.registered-providers",
-);
 
 type JsonRecord = Record<string, unknown>;
 type ConfiguredModel = string | JsonRecord;
@@ -103,13 +98,6 @@ function isRecord(value: unknown): value is JsonRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function autofillRegisteredProviders(): Set<string> {
-  const globalState = globalThis as typeof globalThis & {
-    [AUTOFILL_REGISTERED_PROVIDERS]?: Set<string>;
-  };
-  return globalState[AUTOFILL_REGISTERED_PROVIDERS] ?? new Set<string>();
-}
-
 async function loadModelsConfig(): Promise<Record<string, ConfiguredProvider>> {
   try {
     const raw = await readFile(join(homedir(), ".pi", "agent", "models.json"), "utf8");
@@ -129,42 +117,6 @@ function configuredModelId(model: ConfiguredModel): string | undefined {
   return typeof model === "string" ? model : typeof model.id === "string" ? model.id : undefined;
 }
 
-function completeExistingModel(model: ConfiguredModel): JsonRecord | undefined {
-  if (!isRecord(model)) return undefined;
-  if (
-    typeof model.id !== "string" ||
-    typeof model.name !== "string" ||
-    typeof model.reasoning !== "boolean" ||
-    !Array.isArray(model.input) ||
-    !isRecord(model.cost) ||
-    typeof model.contextWindow !== "number" ||
-    typeof model.maxTokens !== "number"
-  ) {
-    return undefined;
-  }
-  return model;
-}
-
-export function enhanceConfiguredModel(modelEntry: ConfiguredModel): JsonRecord | undefined {
-  const id = configuredModelId(modelEntry);
-  if (!id || !isEligibleGptModelId(id)) return completeExistingModel(modelEntry);
-  const metadata = resolveCodexModel(id);
-  if (!metadata) return completeExistingModel(modelEntry);
-  const {
-    compactThreshold: _compactThreshold,
-    defaultReasoningLevel: _defaultReasoningLevel,
-    ...providerMetadata
-  } = metadata;
-  const user = isRecord(modelEntry) ? modelEntry : {};
-  const userCost = isRecord(user.cost) ? user.cost : {};
-  return {
-    ...providerMetadata,
-    id,
-    ...user,
-    cost: { ...metadata.cost, ...userCost } as ModelCost,
-  };
-}
-
 function providerFields(provider: ConfiguredProvider | undefined): JsonRecord {
   if (!provider) return {};
   const { models: _models, ...fields } = provider;
@@ -172,7 +124,6 @@ function providerFields(provider: ConfiguredProvider | undefined): JsonRecord {
 }
 
 async function registerResponsesProviders(pi: ExtensionAPI): Promise<void> {
-  const registeredByAutofill = autofillRegisteredProviders();
   const configuredProviders = await loadModelsConfig();
   const configuredOpenAI = configuredProviders.openai;
   if (!configuredOpenAI || configuredOpenAI.api === "openai-responses") {
@@ -192,19 +143,10 @@ async function registerResponsesProviders(pi: ExtensionAPI): Promise<void> {
       continue;
     }
 
-    const enhancedModels = provider.models.map(enhanceConfiguredModel);
-    const canRegisterMetadata =
-      !registeredByAutofill.has(providerName) &&
-      enhancedModels.every((model): model is JsonRecord => model !== undefined);
     pi.registerProvider(providerName, {
       ...providerFields(provider),
       api: "openai-responses",
       streamSimple: streamGptEnhancedResponses,
-      ...(canRegisterMetadata
-        ? {
-            models: enhancedModels as never,
-          }
-        : {}),
     });
   }
 }
@@ -332,7 +274,6 @@ export default async function gptEnhance(pi: ExtensionAPI): Promise<void> {
           "gpt-enhance",
           [
             { label: "model", value: modelName },
-            { label: "metadata", value: "on", tone: "success" },
             { label: "server compact", ...capabilityState },
             {
               label: "fast mode",

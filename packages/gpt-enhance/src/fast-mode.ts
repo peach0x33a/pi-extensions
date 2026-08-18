@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import type { Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import lockfile from "proper-lockfile";
 import type { CompressionCapability } from "./lifecycle.js";
-import { isEligibleGptModelId } from "./metadata.js";
+import { isEligibleGptModelId } from "./model-eligibility.js";
 
 const FAST_STATUS_KEY = "gpt-enhance.fast";
 const COMPRESSION_STATUS_KEY = "gpt-enhance.compression";
