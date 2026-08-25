@@ -1418,7 +1418,7 @@ describe("Responses enhancement", () => {
     expect(bodies[1]).not.toHaveProperty("previous_response_id");
   });
 
-  it("disables server compaction when previous_response_id is unsupported", async () => {
+  it("keeps server compaction when previous_response_id is unsupported", async () => {
     const probeFetch = vi.fn(
       async () => new Response("{}", { status: 200 }),
     ) as typeof globalThis.fetch;
@@ -1479,13 +1479,15 @@ describe("Responses enhancement", () => {
       previous_response_id: "resp_before_unsupported",
       input: [{ role: "user", content: "next" }],
     });
-    expect(bodies[1]).toEqual({
+    expect(bodies[1]).toMatchObject({
       model: model.id,
       input: fullInput.slice(1),
       instructions: "system",
-      store: false,
+      store: true,
+      context_management: [{ type: "compaction" }],
     });
-    expect(compactionLifecycle.capability(model)).toBe("unsupported");
+    expect(bodies[1]).not.toHaveProperty("previous_response_id");
+    expect(compactionLifecycle.capability(model)).toBe("supported");
     await expect(cachedPreviousResponseIdCapability(model)).resolves.toBe("unsupported");
 
     compactionLifecycle.reset();
@@ -1496,17 +1498,17 @@ describe("Responses enhancement", () => {
     ) as typeof globalThis.fetch;
     streamGptEnhancedResponses(model, context, { apiKey: "test", fetch: restartFetch });
 
-    expect(mocks.stream).toHaveBeenCalledTimes(enhancedCalls);
-    expect(mocks.genericStream).toHaveBeenCalledTimes(genericCalls + 1);
-    expect(mocks.genericStream).toHaveBeenLastCalledWith(
+    expect(mocks.stream).toHaveBeenCalledTimes(enhancedCalls + 1);
+    expect(mocks.genericStream).toHaveBeenCalledTimes(genericCalls);
+    const restartOptions = mocks.stream.mock.calls.at(-1)?.[2];
+    const restartPayload = await restartOptions.onPayload(
+      { model: model.id, input: [{ role: "user", content: "hello" }], store: false },
       model,
-      context,
-      expect.objectContaining({
-        apiKey: "test",
-        fetch: restartFetch,
-        onPayload: expect.any(Function),
-      }),
     );
+    expect(restartPayload).toMatchObject({
+      context_management: [{ type: "compaction" }],
+    });
+    expect(restartPayload).not.toHaveProperty("previous_response_id");
   });
 
   it("keeps response IDs isolated by base URL", async () => {

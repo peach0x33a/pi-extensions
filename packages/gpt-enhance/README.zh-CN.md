@@ -170,8 +170,8 @@ COMPACT:ON FAST
 
 1. 首个 eligible 请求加入 `store: true` 和 `context_management`，压缩阈值默认为上下文窗口的 90%。
 2. Provider 接受增强请求后，扩展缓存服务端压缩支持状态；后续请求在可用时使用 `previous_response_id` 和增量 input。
-3. Provider 明确拒绝 `previous_response_id` 时，当前请求改用完整本地 input 重试，并缓存不支持，防止后续重复发送已知会失败的参数。
-4. 只有服务端压缩链能够安全延续时，扩展才接管 Pi 的本地压缩；不满足条件时恢复 Pi 原生请求和本地压缩。
+3. Provider 明确拒绝 `previous_response_id` 时，当前请求改用完整本地 input 和 `context_management` 重试，并缓存续接不支持，防止后续重复发送已知会失败的参数。
+4. `previous_response_id` 不支持不会关闭服务端压缩；只有 Provider 拒绝压缩增强参数或增强请求无法恢复时，才恢复 Pi 原生请求和本地压缩。
 5. Provider 拒绝增强参数或发生可恢复网络错误时，扩展维持内部响应链不变量，再使用无增强 payload 重试。
 6. 模型、会话或分支发生变化时清理响应链状态，避免跨 Provider 污染；恢复会话时跳过 `error` 和 `aborted` 响应。
 

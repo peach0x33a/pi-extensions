@@ -1,6 +1,6 @@
 {
   "name": "pi-gpt-enhance",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "OpenAI Responses compaction, Fast mode, prompt promotion, and optional apply_patch for Pi",
   "type": "module",
   "license": "(MIT AND Apache-2.0)",

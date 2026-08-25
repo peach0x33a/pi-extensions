@@ -401,10 +401,9 @@ class CompactionLifecycle {
     if (state.previousResponseIdCapability === undefined) {
       state.previousResponseIdCapability = cachedPreviousResponseIdCapabilitySync(model);
     }
-    if (state.previousResponseIdCapability === "unsupported") {
-      this.disableServerCompression(state);
-      return { kind: "generic", options: withPreparedPayload(options, preparePayload) };
-    }
+    // A provider may support server compaction while rejecting response-chain
+    // continuation. Keep compression enabled and let compressionPayload omit
+    // previous_response_id when that capability is known to be unsupported.
     if (state.capability === "unknown" && cachedResponsesCapabilitySync(model) === "unsupported") {
       state.capability = "unsupported";
     }
@@ -818,14 +817,6 @@ class CompactionLifecycle {
         enhancedBody.previous_response_id !== undefined &&
         CONTINUATION_RESET_STATUSES.has(first.status)
       ) {
-        if (previousResponseIdUnsupported) {
-          // A stateless full-history request would compact the same transcript every turn.
-          if (this.isCurrentManualState(params.tokenState)) {
-            this.disableServerCompression(params.tokenState.state);
-          }
-          return retry(input, init, retryPayloads.uncompressed, retryPayloads.requestModel);
-        }
-
         const continued = await retry(
           input,
           init,

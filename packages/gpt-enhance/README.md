@@ -170,8 +170,8 @@ Normal Responses requests are still sent by Pi's built-in implementation. The ex
 
 1. The first eligible request adds `store: true` and `context_management`; the compaction threshold defaults to 90% of the context window.
 2. After the provider accepts the enhanced request, the extension caches server-side compaction support; subsequent requests use `previous_response_id` and incremental input when available.
-3. When the provider explicitly rejects `previous_response_id`, the current request retries with the complete local input and caches the lack of support, preventing repeated transmission of a known-to-fail parameter.
-4. The extension only takes over Pi's local compaction when the server-side compaction chain can be continued safely; otherwise it restores Pi's native request and local compaction.
+3. When the provider explicitly rejects `previous_response_id`, the current request retries with the complete local input and `context_management`, then caches the lack of continuation support so the known-to-fail parameter is not sent again.
+4. Lack of `previous_response_id` support does not disable server-side compaction; Pi's local compaction is restored only when the provider rejects the compaction enhancement itself or the enhanced request cannot be recovered.
 5. When the provider rejects enhancement parameters or a recoverable network error occurs, the extension preserves its internal response-chain invariants and retries with an unenhanced payload.
 6. Response-chain state is cleared when the model, session, or branch changes to prevent cross-provider contamination; when restoring a session, `error` and `aborted` responses are skipped.
 
