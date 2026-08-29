@@ -119,10 +119,15 @@ function serverCompactionSignature(value: unknown): string | undefined {
 function markServerCompaction(state: RuntimeState, generation: number, value: unknown): boolean {
   if (state.generation !== generation) return false;
   const signature = serverCompactionSignature(value);
-  if (!signature || state.serverCompactionSignature === signature) return false;
+  if (!signature) return false;
+
+  // A provider may repeat the same item (or omit item IDs) on later responses.
+  // Always retain the reset marker for the current response, but only notify once
+  // for the same server compaction item.
+  const isNewItem = state.serverCompactionSignature !== signature;
   state.serverCompactionSignature = signature;
   state.serverCompactionPending = true;
-  state.serverCompactionNotificationPending = true;
+  if (isNewItem) state.serverCompactionNotificationPending = true;
   return true;
 }
 
@@ -654,7 +659,7 @@ class CompactionLifecycle {
     if (message.stopReason === "aborted" || isTransientAssistantError(message)) return;
     if (message.stopReason === "error") {
       state.capability = "unknown";
-      // Keep the identity so a retried response cannot re-notify the same item.
+      // Keep the item identity so a retried response cannot re-notify the same item.
       this.invalidateContinuationState(state, true);
       return;
     }

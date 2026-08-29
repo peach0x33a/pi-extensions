@@ -877,7 +877,7 @@ describe("Responses enhancement", () => {
     },
   );
 
-  it("detects server compaction and consumes its local reset marker", async () => {
+  it("detects each server compaction response while notifying once per item", async () => {
     const sse = [
       'data: {"type":"response.created","response":{"id":"resp_compact"}}',
       'data: {"type":"response.output_item.added","item":{"type":"compaction_summary"}}',
@@ -924,12 +924,11 @@ describe("Responses enhancement", () => {
       method: "POST",
       body: JSON.stringify(payload),
     });
+    // The provider repeated the same item, so no second notification is needed.
+    // It must still leave a marker available for this separate response.
     await expect(compactionLifecycle.finishMessage({}, model)).resolves.toEqual({ kind: "none" });
     expect(compactionLifecycle.beforeLocalCompaction(model, false)).toEqual({
-      kind: "cancel-local",
-      notifyActive: false,
-      provider: model.provider,
-      modelId: model.id,
+      kind: "write-server-marker",
     });
   });
 
