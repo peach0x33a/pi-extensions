@@ -39,7 +39,7 @@
     },
     "packages/gpt-enhance": {
       "name": "pi-gpt-enhance",
-      "version": "0.2.3",
+      "version": "0.2.4",
       "dependencies": {
         "proper-lockfile": "^4.1.2",
       },
