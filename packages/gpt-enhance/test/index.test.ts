@@ -306,7 +306,7 @@ describe("Commands", () => {
 
     await expect(Promise.resolve(complete?.(""))).resolves.toEqual([
       { value: "status", label: "status", description: "Show enhancement status" },
-      { value: "fast", label: "fast", description: "Toggle Fast mode" },
+      { value: "fast", label: "fast", description: "Toggle Fast mode (cycles ultrafast)" },
       {
         value: "update",
         label: "update",

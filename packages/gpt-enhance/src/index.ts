@@ -5,7 +5,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { loadConfig } from "./config.js";
 import {
   clearStatusBar,
-  isFastEnabled,
+  fastServiceTier,
   toggleFast,
   updateCompressionStatus,
   updateFastStatus,
@@ -41,7 +41,7 @@ type CommandRow = {
 
 const GPT_ENHANCE_SUBCOMMANDS = [
   { value: "status", label: "status", description: "Show enhancement status" },
-  { value: "fast", label: "fast", description: "Toggle Fast mode" },
+  { value: "fast", label: "fast", description: "Toggle Fast mode (cycles ultrafast)" },
   { value: "update", label: "update", description: "Clear the compaction capability cache" },
   { value: "compact", label: "compact", description: "Compact the server response chain" },
 ];
@@ -251,7 +251,7 @@ export default async function gptEnhance(pi: ExtensionAPI): Promise<void> {
         }
 
         const capability = compactionLifecycle.capability(model);
-        const fastEnabled = isFastEnabled(model);
+        const fastTier = fastServiceTier(model);
         const applyPatchSupportState = applyPatchSupport.state();
         const applyPatchState =
           applyPatchSupportState === "active"
@@ -277,8 +277,8 @@ export default async function gptEnhance(pi: ExtensionAPI): Promise<void> {
             { label: "server compact", ...capabilityState },
             {
               label: "fast mode",
-              value: fastEnabled ? "on (priority)" : "off",
-              tone: fastEnabled ? "success" : "dim",
+              value: fastTier ? `on (${fastTier})` : "off",
+              tone: fastTier ? "success" : "dim",
             },
             {
               label: "instructions",
@@ -315,14 +315,14 @@ export default async function gptEnhance(pi: ExtensionAPI): Promise<void> {
 
       if (subcommand === "fast") {
         try {
-          const enabled = await toggleFast(model);
+          const state = await toggleFast(model);
           refreshStatusBar(ctx, model);
           notifyCommand(ctx.ui, "gpt-enhance / fast", [
             { label: "model", value: modelName },
             {
               label: "state",
-              value: enabled ? "on (priority)" : "off",
-              tone: enabled ? "success" : "dim",
+              value: state === "off" ? "off" : `on (${state})`,
+              tone: state === "off" ? "dim" : "success",
             },
           ]);
         } catch (error) {

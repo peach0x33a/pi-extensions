@@ -80,10 +80,55 @@ describe("Fast preferences", () => {
   });
 
   it("persists toggle state", async () => {
-    await expect(toggleFast(model)).resolves.toBe(true);
+    await expect(toggleFast(model)).resolves.toBe("priority");
     expect(isFastEnabled(model)).toBe(true);
-    await expect(toggleFast(model)).resolves.toBe(false);
+    await expect(toggleFast(model)).resolves.toBe("ultrafast");
+    expect(isFastEnabled(model)).toBe(true);
+    await expect(toggleFast(model)).resolves.toBe("off");
     expect(isFastEnabled(model)).toBe(false);
+  });
+
+  it("cycles back to off when the model lacks the ultrafast tier", async () => {
+    const legacyModel = { ...model, id: "gpt-5.2" };
+    await expect(toggleFast(legacyModel)).resolves.toBe("priority");
+    await expect(toggleFast(legacyModel)).resolves.toBe("off");
+  });
+
+  it("keeps a written ultrafast preference across setFast calls", async () => {
+    await toggleFast(model);
+    await toggleFast(model);
+    await setFast(model, false);
+    await setFast(model, true);
+    expect(augmentFastPayload({ model: model.id }, model)).toEqual({
+      model: model.id,
+      service_tier: "ultrafast",
+    });
+  });
+
+  it("downgrades a stale ultrafast preference on models without the tier", async () => {
+    const legacyModel = { ...model, id: "gpt-5.2" };
+    const entries = {
+      [JSON.stringify([
+        legacyModel.provider,
+        legacyModel.api,
+        legacyModel.id,
+        legacyModel.baseUrl,
+      ])]: {
+        provider: legacyModel.provider,
+        api: legacyModel.api,
+        model: legacyModel.id,
+        baseUrl: legacyModel.baseUrl,
+        enabled: true,
+        tier: "ultrafast",
+      },
+    };
+    writeFileSync(preferencePath, JSON.stringify({ version: 1, entries }), "utf8");
+
+    expect(augmentFastPayload({ model: legacyModel.id }, legacyModel)).toEqual({
+      model: legacyModel.id,
+      service_tier: "priority",
+    });
+    await expect(toggleFast(legacyModel)).resolves.toBe("off");
   });
 
   it("recovers a stale lock left by a crashed process", async () => {
@@ -549,7 +594,7 @@ describe("Fast commands and status", () => {
     expect(setStatus.mock.calls).toContainEqual([fastStatusKey(), undefined]);
   });
 
-  it("sets themed FAST and clears it for disabled or ineligible models", async () => {
+  it("sets themed FAST and ULTRAFAST and clears them for disabled or ineligible models", async () => {
     const setStatus = vi.fn();
     const ctx = {
       model,
@@ -562,6 +607,9 @@ describe("Fast commands and status", () => {
     await setFast(model, true);
     updateFastStatus(ctx);
     expect(setStatus).toHaveBeenLastCalledWith("gpt-enhance.fast", "themed:FAST");
+    await toggleFast(model);
+    updateFastStatus(ctx);
+    expect(setStatus).toHaveBeenLastCalledWith("gpt-enhance.fast", "themed:ULTRAFAST");
     updateFastStatus(ctx, { ...model, id: "claude-custom" });
     expect(setStatus).toHaveBeenLastCalledWith("gpt-enhance.fast", undefined);
   });

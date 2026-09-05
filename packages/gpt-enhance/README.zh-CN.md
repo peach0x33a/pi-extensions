@@ -107,13 +107,13 @@ pi -e ./packages/gpt-enhance
 
 ## 命令
 
-| 命令                   | 作用                                                       |
-| ---------------------- | ---------------------------------------------------------- |
-| `/gpt-enhance`         | `/gpt-enhance status` 的别名                               |
-| `/gpt-enhance status`  | 显示当前模型和所有增强功能的状态                           |
-| `/gpt-enhance fast`    | 为当前 Provider/API/模型/base URL 切换 Fast mode           |
-| `/gpt-enhance update`  | 清除当前模型的能力缓存，使下一次请求重新探测               |
-| `/gpt-enhance compact` | 在会话空闲时手动调用 Provider 的 `POST /responses/compact` |
+| 命令                   | 作用                                                                                   |
+| ---------------------- | -------------------------------------------------------------------------------------- |
+| `/gpt-enhance`         | `/gpt-enhance status` 的别名                                                           |
+| `/gpt-enhance status`  | 显示当前模型和所有增强功能的状态                                                       |
+| `/gpt-enhance fast`    | 为当前 Provider/API/模型/base URL 循环切换 Fast mode：off → priority → ultrafast → off |
+| `/gpt-enhance update`  | 清除当前模型的能力缓存，使下一次请求重新探测                                           |
+| `/gpt-enhance compact` | 在会话空闲时手动调用 Provider 的 `POST /responses/compact`                             |
 
 在 `/gpt-enhance` 后输入空格即可获得带说明的子命令补全；继续输入前缀会过滤候选项。
 
@@ -138,7 +138,8 @@ gpt-enhance
 | `COMPACT:?`   | 服务端压缩能力尚未探测                       |
 | `COMPACT:ON`  | Provider 已确认支持服务端压缩                |
 | `COMPACT:OFF` | 配置已关闭服务端压缩，或 Provider 明确不支持 |
-| `FAST`        | 当前模型已启用 Fast mode                     |
+| `FAST`        | 当前模型已启用 Fast mode（`priority` 档）    |
+| `ULTRAFAST`   | 当前模型已启用 Fast mode（`ultrafast` 档）   |
 
 Pi 会按状态 key 排序，因此 Fast 开启时通常显示为：
 
@@ -158,7 +159,7 @@ COMPACT:ON FAST
 对于 eligible 模型，每个实际发往 Provider 的请求按以下顺序处理：
 
 1. 将首个可提升的 system/developer 字符串提示移动到 `instructions`
-2. 应用 Fast mode 的 `service_tier: "priority"`
+2. 应用 Fast mode 的 `service_tier`（`priority`，选择 ultrafast 时为 `ultrafast`）
 3. 应用服务端压缩或 Responses continuation
 4. 调用最终 Provider `onPayload` hook
 
@@ -203,13 +204,15 @@ COMPACT:ON FAST
 provider + api + model id + baseUrl
 ```
 
-启用后，最终 OpenAI Responses 请求携带：
+`/gpt-enhance fast` 在三个状态间循环：off → `priority` → `ultrafast` → off。只有当 [`pi-codex-gpt-metadata`](../codex-gpt-metadata) 目录的 `serviceTiers` 中列出了 ultrafast 档的模型才会进入 `ultrafast`；其他模型按 off → `priority` → off 循环。启用后，最终 OpenAI Responses 请求携带所选的服务档位：
 
 ```json
 {
   "service_tier": "priority"
 }
 ```
+
+如果模型目录条目不再列出 ultrafast 档，已保存的 `ultrafast` 偏好会回退到 `priority`。
 
 Fast mode 与 `compression` 独立。关闭 Fast 时，扩展不会移除调用方已经设置的 `service_tier`。
 

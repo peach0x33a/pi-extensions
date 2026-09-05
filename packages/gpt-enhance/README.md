@@ -107,13 +107,13 @@ Boolean environment variables accept `true/false`, `1/0`, `yes/no`, and `on/off`
 
 ## Commands
 
-| Command                | Action                                                                           |
-| ---------------------- | -------------------------------------------------------------------------------- |
-| `/gpt-enhance`         | Alias for `/gpt-enhance status`                                                  |
-| `/gpt-enhance status`  | Show the current model and the status of all enhancements                        |
-| `/gpt-enhance fast`    | Toggle Fast mode for the current provider/API/model/base URL                     |
-| `/gpt-enhance update`  | Clear the current model's capability cache so the next request probes again      |
-| `/gpt-enhance compact` | Manually call the provider's `POST /responses/compact` while the session is idle |
+| Command                | Action                                                                                        |
+| ---------------------- | --------------------------------------------------------------------------------------------- |
+| `/gpt-enhance`         | Alias for `/gpt-enhance status`                                                               |
+| `/gpt-enhance status`  | Show the current model and the status of all enhancements                                     |
+| `/gpt-enhance fast`    | Cycle Fast mode for the current provider/API/model/base URL: off → priority → ultrafast → off |
+| `/gpt-enhance update`  | Clear the current model's capability cache so the next request probes again                   |
+| `/gpt-enhance compact` | Manually call the provider's `POST /responses/compact` while the session is idle              |
 
 Enter a space after `/gpt-enhance` to get subcommand completion with descriptions; continuing to type a prefix filters the candidates.
 
@@ -138,7 +138,8 @@ gpt-enhance
 | `COMPACT:?`   | Server-side compaction capability not probed                                                        |
 | `COMPACT:ON`  | The provider has confirmed server-side compaction support                                           |
 | `COMPACT:OFF` | Server-side compaction is disabled in configuration, or the provider explicitly does not support it |
-| `FAST`        | Fast mode is enabled for the current model                                                          |
+| `FAST`        | Fast mode is enabled for the current model at the `priority` tier                                   |
+| `ULTRAFAST`   | Fast mode is enabled for the current model at the `ultrafast` tier                                  |
 
 Pi sorts statuses by status key, so when Fast is enabled the display is usually:
 
@@ -158,7 +159,7 @@ Custom footers can preserve these statuses by continuing to read `footerData.get
 For eligible models, every request actually sent to the provider is processed in this order:
 
 1. Move the first promotable system/developer string prompt to `instructions`
-2. Apply Fast mode's `service_tier: "priority"`
+2. Apply Fast mode's `service_tier` (`priority`, or `ultrafast` when selected)
 3. Apply server-side compaction or Responses continuation
 4. Call the final provider `onPayload` hook
 
@@ -203,13 +204,15 @@ A successful command does not create a local `[compaction]` session entry in Pi.
 provider + api + model id + baseUrl
 ```
 
-When enabled, the final OpenAI Responses request carries:
+`/gpt-enhance fast` cycles through three states: off → `priority` → `ultrafast` → off. Models only reach `ultrafast` when the [`pi-codex-gpt-metadata`](../codex-gpt-metadata) catalog lists the tier for them in `serviceTiers`; other models cycle off → `priority` → off. When enabled, the final OpenAI Responses request carries the selected service tier:
 
 ```json
 {
   "service_tier": "priority"
 }
 ```
+
+A stored `ultrafast` preference falls back to `priority` if the model's catalog entry stops listing the tier.
 
 Fast mode is independent of `compression`. When Fast is disabled, the extension does not remove a `service_tier` already set by the caller.
 

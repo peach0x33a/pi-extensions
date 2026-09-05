@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import lockfile from "proper-lockfile";
+import { resolveCodexModel } from "pi-codex-gpt-metadata";
 import type { CompressionCapability } from "./lifecycle.js";
 import { isEligibleGptModelId } from "./model-eligibility.js";
 
@@ -11,6 +12,15 @@ const COMPRESSION_STATUS_KEY = "gpt-enhance.compression";
 const PREFERENCE_LOCK_STALE_MS = 2_000;
 const PREFERENCE_LOCK_RETRY_MS = 100;
 const DEFAULT_PREFERENCES_PATH = join(homedir(), ".pi", "agent", "gpt-enhance-preferences.json");
+
+export type FastServiceTier = "priority" | "ultrafast";
+export type FastToggleState = "off" | FastServiceTier;
+type FastTier = "fast" | "ultrafast";
+
+const FAST_TIER_SERVICE_TIERS: Record<FastTier, FastServiceTier> = {
+  fast: "priority",
+  ultrafast: "ultrafast",
+};
 
 type JsonRecord = Record<string, unknown>;
 type FastModel = Pick<Model<any>, "provider" | "api" | "id" | "baseUrl">;
@@ -21,6 +31,8 @@ type PreferenceEntry = {
   model: string;
   baseUrl: string;
   enabled: boolean;
+  /** Selected Fast tier; entries written before tiers existed default to "fast". */
+  tier?: FastTier;
 };
 
 type PreferenceFile = {
@@ -107,19 +119,48 @@ async function updatePreferences<T>(mutator: (preferences: PreferenceFile) => T)
   }
 }
 
-function writeFastEntry(preferences: PreferenceFile, model: FastModel, enabled: boolean): void {
+function writeFastEntry(
+  preferences: PreferenceFile,
+  model: FastModel,
+  enabled: boolean,
+  tier?: FastTier,
+): void {
+  const previous = preferences.entries[modelKey(model)];
   preferences.entries[modelKey(model)] = {
     provider: model.provider,
     api: model.api,
     model: model.id,
     baseUrl: model.baseUrl,
     enabled,
+    tier: tier ?? previous?.tier ?? "fast",
   };
 }
 
+function supportsUltrafast(model: FastModel): boolean {
+  return resolveCodexModel(model.id)?.serviceTiers?.includes("ultrafast") ?? false;
+}
+
+/** Injected Responses service tier for the model, or undefined when Fast is off. */
+export function fastServiceTier(model: unknown): FastServiceTier | undefined {
+  if (!isFastModel(model)) return undefined;
+  const entry = readPreferences().entries[modelKey(model)];
+  if (entry?.enabled !== true) return undefined;
+  const tier = entry.tier ?? "fast";
+  if (tier === "ultrafast" && !supportsUltrafast(model)) return "priority";
+  return FAST_TIER_SERVICE_TIERS[tier];
+}
+
 export function isFastEnabled(model: unknown): boolean {
-  if (!isFastModel(model)) return false;
-  return readPreferences().entries[modelKey(model)]?.enabled === true;
+  return fastServiceTier(model) !== undefined;
+}
+
+function nextFastTier(
+  current: FastServiceTier | undefined,
+  ultrafastSupported: boolean,
+): "off" | FastTier {
+  if (!current) return "fast";
+  if (current === "priority") return ultrafastSupported ? "ultrafast" : "off";
+  return "off";
 }
 
 export async function setFast(model: unknown, enabled: boolean): Promise<boolean> {
@@ -130,18 +171,25 @@ export async function setFast(model: unknown, enabled: boolean): Promise<boolean
   });
 }
 
-export async function toggleFast(model: unknown): Promise<boolean> {
-  if (!isFastModel(model)) return false;
+/** Cycle off → priority → ultrafast (catalog-listed models only) → off. */
+export async function toggleFast(model: unknown): Promise<FastToggleState> {
+  if (!isFastModel(model)) return "off";
   return updatePreferences((preferences) => {
-    const enabled = preferences.entries[modelKey(model)]?.enabled !== true;
-    writeFastEntry(preferences, model, enabled);
-    return enabled;
+    const nextTier = nextFastTier(fastServiceTier(model), supportsUltrafast(model));
+    writeFastEntry(
+      preferences,
+      model,
+      nextTier !== "off",
+      nextTier === "off" ? undefined : nextTier,
+    );
+    return nextTier === "off" ? "off" : FAST_TIER_SERVICE_TIERS[nextTier];
   });
 }
 
 export function augmentFastPayload(payload: unknown, model: unknown): unknown {
-  if (!isFastEnabled(model) || !isRecord(payload)) return payload;
-  return { ...payload, service_tier: "priority" };
+  const tier = fastServiceTier(model);
+  if (!tier || !isRecord(payload)) return payload;
+  return { ...payload, service_tier: tier };
 }
 
 export function fastPayloadHook(model: FastModel): SimpleStreamOptions["onPayload"] {
@@ -161,11 +209,15 @@ export function updateFastStatus(
   statusBar = true,
 ): void {
   if (!ctx || ctx.hasUI === false || typeof ctx.ui?.setStatus !== "function") return;
-  if (!statusBar || !isFastEnabled(model)) {
+  const tier = fastServiceTier(model);
+  if (!statusBar || !tier) {
     ctx.ui.setStatus(FAST_STATUS_KEY, undefined);
     return;
   }
-  ctx.ui.setStatus(FAST_STATUS_KEY, themedStatus(ctx, "accent", "FAST"));
+  ctx.ui.setStatus(
+    FAST_STATUS_KEY,
+    themedStatus(ctx, "accent", tier === "ultrafast" ? "ULTRAFAST" : "FAST"),
+  );
 }
 
 export type CompressionStatusOptions = {
