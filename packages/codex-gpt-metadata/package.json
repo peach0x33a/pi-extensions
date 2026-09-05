@@ -1,6 +1,6 @@
 {
   "name": "pi-codex-gpt-metadata",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Shared Codex GPT model metadata for Pi extensions",
   "type": "module",
   "license": "MIT",

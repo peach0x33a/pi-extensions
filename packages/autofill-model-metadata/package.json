@@ -1,6 +1,6 @@
 {
   "name": "pi-autofill-model-metadata",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Pi extension: auto-fill model metadata from models.dev for custom providers",
   "keywords": [
     "pi-package",
@@ -50,7 +50,7 @@
   },
   "dependencies": {
     "comment-json": "^4.2.5",
-    "pi-codex-gpt-metadata": "^0.1.2",
+    "pi-codex-gpt-metadata": "^0.2.0",
     "undici": "^8.5.0"
   },
   "peerDependencies": {
