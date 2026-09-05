@@ -22,6 +22,8 @@ export interface CodexModelMetadata {
   cost: CodexModelCost;
   thinkingLevelMap: Record<string, string | null>;
   compat: Record<string, boolean>;
+  /** Codex service (speed) tiers the model supports, e.g. priority, ultrafast. */
+  serviceTiers?: Array<"priority" | "ultrafast">;
   defaultReasoningLevel: string;
   compactThreshold: number;
 }
@@ -47,6 +49,8 @@ const BASE_COMPAT = {
   supportsToolSearch: true,
 } as const;
 const CACHE_COMPAT = { ...BASE_COMPAT, supportsExplicitPromptCacheMode: true } as const;
+const PRIORITY_TIERS = ["priority"] as const;
+const PRIORITY_ULTRAFAST_TIERS = ["priority", "ultrafast"] as const;
 
 function cost(
   input: number,
@@ -69,6 +73,7 @@ function model(
   name: string,
   defaultReasoningLevel: string,
   modelCost: CodexModelCost,
+  serviceTiers?: ReadonlyArray<"priority" | "ultrafast">,
   supportsMax = false,
   contextWindow = CONTEXT_WINDOW,
 ): CodexModelMetadata {
@@ -82,6 +87,7 @@ function model(
     cost: modelCost,
     thinkingLevelMap: supportsMax ? { ...MAX_THINKING_LEVELS } : { ...BASE_THINKING_LEVELS },
     compat: supportsMax ? { ...CACHE_COMPAT } : { ...BASE_COMPAT },
+    ...(serviceTiers ? { serviceTiers: [...serviceTiers] } : {}),
     defaultReasoningLevel,
     compactThreshold: Math.floor(contextWindow * 0.9),
   };
@@ -102,6 +108,7 @@ export const CODEX_GPT_MODELS: Readonly<Record<string, CodexModelMetadata>> = {
     "GPT-5.4",
     "medium",
     cost(2.5, 15, 0.25, 0, { input: 5, output: 22.5, cacheRead: 0.5, cacheWrite: 0 }),
+    PRIORITY_TIERS,
   ),
   "gpt-5.4-mini": model("gpt-5.4-mini", "GPT-5.4 Mini", "medium", cost(0.75, 4.5, 0.075, 0)),
   "gpt-5.5": model(
@@ -109,12 +116,14 @@ export const CODEX_GPT_MODELS: Readonly<Record<string, CodexModelMetadata>> = {
     "GPT-5.5",
     "medium",
     cost(5, 30, 0.5, 0, { input: 10, output: 45, cacheRead: 1, cacheWrite: 0 }),
+    PRIORITY_TIERS,
   ),
   "gpt-5.6-luna": model(
     "gpt-5.6-luna",
     "GPT-5.6 Luna",
     "medium",
     cost(1, 6, 0.1, 1.25, { input: 2, output: 9, cacheRead: 0.2, cacheWrite: 2.5 }),
+    PRIORITY_TIERS,
     true,
   ),
   "gpt-5.6-sol": model(
@@ -122,6 +131,7 @@ export const CODEX_GPT_MODELS: Readonly<Record<string, CodexModelMetadata>> = {
     "GPT-5.6 Sol",
     "low",
     cost(5, 30, 0.5, 6.25, { input: 10, output: 45, cacheRead: 1, cacheWrite: 12.5 }),
+    PRIORITY_ULTRAFAST_TIERS,
     true,
   ),
   "gpt-5.6-sol[1m]": model(
@@ -129,6 +139,7 @@ export const CODEX_GPT_MODELS: Readonly<Record<string, CodexModelMetadata>> = {
     "GPT-5.6 Sol (1M)",
     "low",
     cost(5, 30, 0.5, 6.25, { input: 10, output: 45, cacheRead: 1, cacheWrite: 12.5 }),
+    PRIORITY_ULTRAFAST_TIERS,
     true,
     ONE_MILLION_CONTEXT_WINDOW,
   ),
@@ -137,6 +148,15 @@ export const CODEX_GPT_MODELS: Readonly<Record<string, CodexModelMetadata>> = {
     "GPT-5.6 Terra",
     "medium",
     cost(2.5, 15, 0.25, 3.125, { input: 5, output: 22.5, cacheRead: 0.5, cacheWrite: 6.25 }),
+    PRIORITY_TIERS,
+    true,
+  ),
+  "gpt-6-astra": model(
+    "gpt-6-astra",
+    "GPT-6 Astra",
+    "low",
+    cost(10, 50, 1, 12.5, { input: 20, output: 75, cacheRead: 2, cacheWrite: 25 }),
+    PRIORITY_TIERS,
     true,
   ),
 };
