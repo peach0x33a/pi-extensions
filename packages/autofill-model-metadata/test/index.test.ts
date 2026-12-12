@@ -176,6 +176,39 @@ describe("autoModelConfig", () => {
     }
   });
 
+  it("omits only unresolved models when strict is false", async () => {
+    mocks.loadConfig.mockResolvedValue({
+      strict: false,
+      mapping: {
+        valid: { codex: "codex/gpt-5.6-sol" },
+        mixed: { good: "codex/gpt-5.6-sol", missing: "source/missing" },
+        invalid: { missing: "source/missing" },
+      },
+    });
+    mocks.loadPiModelsConfig.mockResolvedValue({
+      providers: {
+        valid: { models: ["codex"] },
+        mixed: { models: ["good", "missing"] },
+        invalid: { models: ["missing"] },
+      },
+    });
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const registerProvider = vi.fn();
+    try {
+      await autoModelConfig(fakePi(registerProvider));
+      const names = registerProvider.mock.calls.map(([name]) => name);
+      expect(names).toEqual(["valid", "mixed"]);
+      const mixed = registerProvider.mock.calls.find(([name]) => name === "mixed")?.[1];
+      expect(mixed.models.map((m: { id: string }) => m.id)).toEqual(["good"]);
+      expect(error).toHaveBeenCalledWith(expect.stringContaining("mixed/missing"));
+      expect(error).toHaveBeenCalledWith(expect.stringContaining("omitted"));
+    } finally {
+      warning.mockRestore();
+      error.mockRestore();
+    }
+  });
+
   it("does not write routine output when separate runtimes initialize the extension", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);

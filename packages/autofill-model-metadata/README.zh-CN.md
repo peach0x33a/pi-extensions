@@ -236,6 +236,8 @@ Codex 来源来自独立的 `pi-codex-gpt-metadata` 规范目录包。该包只�
 
 未写入 `mapping` 的其他 Pi Provider 不受本扩展影响；即使这些 Provider 在 `models.json` 中存在格式问题，也只会被本扩展忽略，不影响已映射 Provider 的注册。
 
+如只想缩小「来源无法解析」的影响范围，可在 `auto-models.jsonc` 设置 `"strict": false`：来源无法解析的模型不再注册，并以错误指明是哪个模型（没有任何模型可注册的 Provider 也不注册），其他模型照常填充。该模型会直接消失，而不是静默退回默认元数据。映射覆盖与类型校验在两种模式下都保持严格。
+
 ## 填充字段与覆盖规则
 
 扩展从 models.dev 或共享 Codex 目录填充：

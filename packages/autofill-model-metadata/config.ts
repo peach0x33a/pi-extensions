@@ -82,7 +82,8 @@ function parseAutoModelConfig(cfg: Record<string, unknown>): AutoModelConfig {
   const cacheTTL = optionalNonNegativeNumber(cfg.cacheTTL, "cacheTTL");
   const cachePath = optionalString(cfg.cachePath, "cachePath");
   const proxy = optionalProxy(cfg.proxy);
-  return { mapping, cacheTTL, cachePath, proxy, debug: parseDebugConfig(cfg.debug) };
+  const strict = cfg.strict === undefined ? undefined : requiredBoolean(cfg.strict, "strict");
+  return { mapping, cacheTTL, cachePath, proxy, strict, debug: parseDebugConfig(cfg.debug) };
 }
 
 function parsePiModelsConfig(root: Record<string, unknown>): PiModelsConfig {

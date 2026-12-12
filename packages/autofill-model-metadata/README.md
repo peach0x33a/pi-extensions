@@ -234,6 +234,8 @@ This extension uses a fail-closed policy. For every Provider appearing in `mappi
 
 If any check fails, the extension aborts registration for the entire run and does not commit a partial Provider configuration. This prevents spelling mistakes, missing mappings, or remote data changes from making some models silently disappear.
 
+To limit the blast radius of unresolved *sources*, set `"strict": false` in `auto-models.jsonc`. A model whose source cannot be resolved is then omitted from registration and reported as an error naming it (a provider left with no models is not registered); all other models get their metadata as usual. The model disappears rather than silently falling back to default metadata. Mapping coverage and type validation stay strict either way.
+
 Other Pi Providers not included in `mapping` are unaffected by this extension. Even if those Providers have malformed data in `models.json`, this extension ignores them and they do not affect registration of mapped Providers.
 
 ## Filled fields and override rules

@@ -36,6 +36,7 @@ export default async function autoModelConfig(pi: ExtensionAPI): Promise<void> {
   const registrations: Array<{ name: string; config: ProviderConfig }> = [];
   const resolutions: ResolutionMap = new Map();
   let failed = false;
+  const strict = config.strict !== false;
 
   for (const [providerName, providerMappings] of Object.entries(config.mapping)) {
     const providerEntry = piModels.providers[providerName];
@@ -55,6 +56,11 @@ export default async function autoModelConfig(pi: ExtensionAPI): Promise<void> {
       if (!resolved) {
         failed = true;
         providerResolutions.set(modelId, { source, filledFields: [], warning: "source not found" });
+        if (!strict) {
+          console.error(
+            `${LOG_PREFIX} ${providerName}/${modelId}: source "${source}" could not be resolved; model omitted from registration`,
+          );
+        }
         continue;
       }
 
@@ -67,10 +73,11 @@ export default async function autoModelConfig(pi: ExtensionAPI): Promise<void> {
       });
     }
 
+    if (models.length === 0) continue;
     registrations.push({ name: providerName, config: providerConfig(providerEntry, models) });
   }
 
-  if (failed) {
+  if (failed && strict) {
     console.error(
       `${LOG_PREFIX} Registration aborted: one or more explicit models.dev sources could not be resolved`,
     );

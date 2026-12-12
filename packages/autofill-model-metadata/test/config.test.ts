@@ -22,6 +22,7 @@ describe("loadConfig", () => {
       `{
       // explicit source
       "cacheTTL": 3600,
+      "strict": false,
       "cachePath": "~/cache.json",
       "proxy": "socks5://user:pass@127.0.0.1:1080",
       "mapping": { "proxy": { "model-a": "source/source-model" } },
@@ -31,6 +32,7 @@ describe("loadConfig", () => {
 
     await expect(loadConfig({ agentDir })).resolves.toEqual({
       cacheTTL: 3600,
+      strict: false,
       cachePath: "~/cache.json",
       proxy: "socks5://user:pass@127.0.0.1:1080",
       mapping: { proxy: { "model-a": "source/source-model" } },
