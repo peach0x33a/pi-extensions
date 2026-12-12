@@ -176,6 +176,41 @@ describe("autoModelConfig", () => {
     }
   });
 
+  it("registers resolvable and unresolvable models alike when strict is false", async () => {
+    mocks.loadConfig.mockResolvedValue({
+      strict: false,
+      mapping: {
+        valid: { codex: "codex/gpt-5.6-sol" },
+        invalid: { missing: "source/missing" },
+      },
+    });
+    mocks.loadPiModelsConfig.mockResolvedValue({
+      providers: {
+        valid: { models: ["codex"] },
+        invalid: { models: [{ id: "missing", contextWindow: 4096 }] },
+      },
+    });
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const registerProvider = vi.fn();
+    try {
+      await autoModelConfig(fakePi(registerProvider));
+      expect(registerProvider).toHaveBeenCalledTimes(2);
+      const invalid = registerProvider.mock.calls.find(([name]) => name === "invalid")?.[1];
+      expect(invalid.models).toHaveLength(1);
+      expect(invalid.models[0]).toMatchObject({
+        id: "missing",
+        contextWindow: 4096,
+        reasoning: false,
+        input: ["text"],
+      });
+      expect(error).toHaveBeenCalledWith(expect.stringContaining("registering from models.json"));
+    } finally {
+      warning.mockRestore();
+      error.mockRestore();
+    }
+  });
+
   it("does not write routine output when separate runtimes initialize the extension", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);

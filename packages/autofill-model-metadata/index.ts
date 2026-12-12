@@ -9,6 +9,7 @@ import type {
   PiModelEntry,
   PiModelsConfig,
   PiProviderEntry,
+  ResolvedSource,
 } from "./types";
 import type { ExtensionAPI, ProviderConfig, ProviderModelConfig } from "./types-ext";
 
@@ -36,6 +37,7 @@ export default async function autoModelConfig(pi: ExtensionAPI): Promise<void> {
   const registrations: Array<{ name: string; config: ProviderConfig }> = [];
   const resolutions: ResolutionMap = new Map();
   let failed = false;
+  const strict = config.strict !== false;
 
   for (const [providerName, providerMappings] of Object.entries(config.mapping)) {
     const providerEntry = piModels.providers[providerName];
@@ -55,6 +57,18 @@ export default async function autoModelConfig(pi: ExtensionAPI): Promise<void> {
       if (!resolved) {
         failed = true;
         providerResolutions.set(modelId, { source, filledFields: [], warning: "source not found" });
+        if (!strict) {
+          console.error(
+            `${LOG_PREFIX} ${providerName}/${modelId}: source "${source}" could not be resolved; registering from models.json fields only`,
+          );
+          models.push(
+            mapResolvedModel(
+              modelId,
+              unresolvedFallback(modelId, source),
+              existingModels.get(modelId),
+            ).model,
+          );
+        }
         continue;
       }
 
@@ -70,7 +84,7 @@ export default async function autoModelConfig(pi: ExtensionAPI): Promise<void> {
     registrations.push({ name: providerName, config: providerConfig(providerEntry, models) });
   }
 
-  if (failed) {
+  if (failed && strict) {
     console.error(
       `${LOG_PREFIX} Registration aborted: one or more explicit models.dev sources could not be resolved`,
     );
@@ -114,6 +128,28 @@ export function validateMappingCoverage(
     }
   }
   return errors;
+}
+
+/** Conservative defaults (matching Pi's own) for a model whose source could not be resolved. */
+function unresolvedFallback(modelId: string, source: string): ResolvedSource {
+  return {
+    metadata: {
+      name: modelId,
+      contextWindow: 128000,
+      maxTokens: 16384,
+      reasoning: false,
+      input: ["text"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      thinkingLevelMap: {},
+    },
+    provenance: {
+      source,
+      catalog: "models.dev",
+      providerId: "",
+      requestedModelId: modelId,
+      resolvedModelId: modelId,
+    },
+  };
 }
 
 function providerConfig(provider: PiProviderEntry, models: ProviderModelConfig[]): ProviderConfig {

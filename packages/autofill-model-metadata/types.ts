@@ -47,6 +47,12 @@ export interface AutoModelConfig {
   /** Proxy URL for models.dev downloads, e.g. http://user:pass@host:port. */
   proxy?: string;
   mapping: Record<string, Record<string, string>>;
+  /**
+   * Default true: any unresolvable source aborts registration for the whole run.
+   * When false, such models are registered from their models.json fields alone
+   * (conservative defaults for the rest) and the failure is reported as an error.
+   */
+  strict?: boolean;
   debug?: DebugConfig;
 }
 
