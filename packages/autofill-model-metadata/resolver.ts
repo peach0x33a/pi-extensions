@@ -7,10 +7,11 @@ import type { AutoModelConfig, ModelsDevData, ResolvedSource } from "./types";
 /** Statically dispatch configured sources while acquiring models.dev at most once. */
 export class SourceResolver {
   private modelsDevPromise: Promise<ModelsDevData> | undefined;
+  private refreshed = false;
 
   constructor(
     config: Pick<AutoModelConfig, "cacheTTL" | "cachePath" | "proxy"> = {},
-    private readonly cache: Pick<ModelsDevCache, "get" | "getAge"> = new ModelsDevCache(config),
+    private readonly cache: Pick<ModelsDevCache, "get" | "getAge"> & Partial<Pick<ModelsDevCache, "refresh">> = new ModelsDevCache(config),
   ) {}
 
   async resolve(source: string): Promise<ResolvedSource | null> {
@@ -22,12 +23,22 @@ export class SourceResolver {
     }
 
     this.modelsDevPromise ??= this.cache.get();
-    return resolveModelsDevSource(
+    const resolved = resolveModelsDevSource(
       await this.modelsDevPromise,
       source,
       parsed.providerId,
       parsed.requestedModelId,
     );
+    if (resolved || this.refreshed || !this.cache.refresh) return resolved;
+
+    // A miss may just mean the cached catalog predates the model and is still within its TTL.
+    // Force one refresh per run and retry before reporting the source as missing.
+    this.refreshed = true;
+    const stale = await this.modelsDevPromise;
+    this.modelsDevPromise = this.cache.refresh();
+    const fresh = await this.modelsDevPromise;
+    if (fresh === stale) return resolved;
+    return resolveModelsDevSource(fresh, source, parsed.providerId, parsed.requestedModelId);
   }
 
   getModelsDevCacheAge(): Promise<number> {

@@ -72,6 +72,22 @@ export class ModelsDevCache {
     }
   }
 
+  /** Bypass the TTL: download now and fall back to any stale cache if that fails. */
+  async refresh(): Promise<ModelsDevData> {
+    try {
+      const data = await this.download();
+      await this.writeToDisk(data);
+      return data;
+    } catch (error) {
+      const cached = await this.readFromDisk();
+      if (cached) {
+        console.warn(`${LOG_PREFIX} Refresh failed, using stale cache:`, errorMessage(error));
+        return cached.data;
+      }
+      throw error;
+    }
+  }
+
   async download(): Promise<ModelsDevData> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS);

@@ -295,6 +295,7 @@ Behavior:
 3. After a successful download, it updates the cache with a temporary file and an atomic rename.
 4. If downloading fails and structurally valid stale cache data exists, it uses the stale cache and prints a warning.
 5. If downloading fails and no valid cache exists, it aborts registration.
+6. If a fresh cache lacks a mapped source provider or model, the extension forces one refresh per run (bypassing the TTL) and retries before reporting the source as missing. This covers models released after the cache was written.
 
 To force a refresh, delete the cache and run Pi again:
 
