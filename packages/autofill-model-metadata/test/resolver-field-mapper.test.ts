@@ -52,4 +52,34 @@ describe("SourceResolver", () => {
       warning.mockRestore();
     }
   });
+
+  it("refreshes a stale catalog once and retries when a source is missing", async () => {
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const cache = {
+      get: vi.fn().mockResolvedValue(modelsDev("old-model")),
+      getAge: vi.fn().mockResolvedValue(0),
+      refresh: vi.fn().mockResolvedValue(modelsDev("new-model")),
+    };
+    try {
+      const resolver = new SourceResolver({}, cache);
+      expect((await resolver.resolve("source/new-model"))?.provenance.resolvedModelId).toBe(
+        "new-model",
+      );
+      expect(cache.refresh).toHaveBeenCalledTimes(1);
+      expect(await resolver.resolve("source/absent-model")).toBeNull();
+      expect(cache.refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
+  it("does not refresh when every source resolves", async () => {
+    const cache = {
+      get: vi.fn().mockResolvedValue(modelsDev("Model-X")),
+      getAge: vi.fn().mockResolvedValue(0),
+      refresh: vi.fn(),
+    };
+    await new SourceResolver({}, cache).resolve("source/model-x");
+    expect(cache.refresh).not.toHaveBeenCalled();
+  });
 });
