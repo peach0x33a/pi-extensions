@@ -49,8 +49,8 @@ export interface AutoModelConfig {
   mapping: Record<string, Record<string, string>>;
   /**
    * Default true: any unresolvable source aborts registration for the whole run.
-   * When false, such models are registered from their models.json fields alone
-   * (conservative defaults for the rest) and the failure is reported as an error.
+   * When false, only the models whose source cannot be resolved are omitted (and reported
+   * as errors); every other model is registered as usual.
    */
   strict?: boolean;
   debug?: DebugConfig;

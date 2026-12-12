@@ -9,7 +9,6 @@ import type {
   PiModelEntry,
   PiModelsConfig,
   PiProviderEntry,
-  ResolvedSource,
 } from "./types";
 import type { ExtensionAPI, ProviderConfig, ProviderModelConfig } from "./types-ext";
 
@@ -59,14 +58,7 @@ export default async function autoModelConfig(pi: ExtensionAPI): Promise<void> {
         providerResolutions.set(modelId, { source, filledFields: [], warning: "source not found" });
         if (!strict) {
           console.error(
-            `${LOG_PREFIX} ${providerName}/${modelId}: source "${source}" could not be resolved; registering from models.json fields only`,
-          );
-          models.push(
-            mapResolvedModel(
-              modelId,
-              unresolvedFallback(modelId, source),
-              existingModels.get(modelId),
-            ).model,
+            `${LOG_PREFIX} ${providerName}/${modelId}: source "${source}" could not be resolved; model omitted from registration`,
           );
         }
         continue;
@@ -81,6 +73,7 @@ export default async function autoModelConfig(pi: ExtensionAPI): Promise<void> {
       });
     }
 
+    if (models.length === 0) continue;
     registrations.push({ name: providerName, config: providerConfig(providerEntry, models) });
   }
 
@@ -128,28 +121,6 @@ export function validateMappingCoverage(
     }
   }
   return errors;
-}
-
-/** Conservative defaults (matching Pi's own) for a model whose source could not be resolved. */
-function unresolvedFallback(modelId: string, source: string): ResolvedSource {
-  return {
-    metadata: {
-      name: modelId,
-      contextWindow: 128000,
-      maxTokens: 16384,
-      reasoning: false,
-      input: ["text"],
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      thinkingLevelMap: {},
-    },
-    provenance: {
-      source,
-      catalog: "models.dev",
-      providerId: "",
-      requestedModelId: modelId,
-      resolvedModelId: modelId,
-    },
-  };
 }
 
 function providerConfig(provider: PiProviderEntry, models: ProviderModelConfig[]): ProviderConfig {

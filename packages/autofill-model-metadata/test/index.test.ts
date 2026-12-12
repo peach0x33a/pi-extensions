@@ -176,18 +176,20 @@ describe("autoModelConfig", () => {
     }
   });
 
-  it("registers resolvable and unresolvable models alike when strict is false", async () => {
+  it("omits only unresolved models when strict is false", async () => {
     mocks.loadConfig.mockResolvedValue({
       strict: false,
       mapping: {
         valid: { codex: "codex/gpt-5.6-sol" },
+        mixed: { good: "codex/gpt-5.6-sol", missing: "source/missing" },
         invalid: { missing: "source/missing" },
       },
     });
     mocks.loadPiModelsConfig.mockResolvedValue({
       providers: {
         valid: { models: ["codex"] },
-        invalid: { models: [{ id: "missing", contextWindow: 4096 }] },
+        mixed: { models: ["good", "missing"] },
+        invalid: { models: ["missing"] },
       },
     });
     const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -195,16 +197,12 @@ describe("autoModelConfig", () => {
     const registerProvider = vi.fn();
     try {
       await autoModelConfig(fakePi(registerProvider));
-      expect(registerProvider).toHaveBeenCalledTimes(2);
-      const invalid = registerProvider.mock.calls.find(([name]) => name === "invalid")?.[1];
-      expect(invalid.models).toHaveLength(1);
-      expect(invalid.models[0]).toMatchObject({
-        id: "missing",
-        contextWindow: 4096,
-        reasoning: false,
-        input: ["text"],
-      });
-      expect(error).toHaveBeenCalledWith(expect.stringContaining("registering from models.json"));
+      const names = registerProvider.mock.calls.map(([name]) => name);
+      expect(names).toEqual(["valid", "mixed"]);
+      const mixed = registerProvider.mock.calls.find(([name]) => name === "mixed")?.[1];
+      expect(mixed.models.map((m: { id: string }) => m.id)).toEqual(["good"]);
+      expect(error).toHaveBeenCalledWith(expect.stringContaining("mixed/missing"));
+      expect(error).toHaveBeenCalledWith(expect.stringContaining("omitted"));
     } finally {
       warning.mockRestore();
       error.mockRestore();
